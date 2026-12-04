@@ -1,39 +1,45 @@
-## SmartCooling Controller 2.0
+## SmartCooling Controller 2.2.0
 
 A Windows desktop app for a DIY ESP32 laptop-cooling pad: live temperature and
-fan-RPM telemetry, automatic fan curves, a wiring schematic and diagnostics.
-Built with PySide6/Qt, pyqtgraph, psutil and websockets.
+fan-RPM telemetry, automatic fan curves, a wiring schematic, Connection Doctor
+and diagnostics. Built with PySide6/Qt, pyqtgraph, psutil and websockets.
 
-**What is new in 2.0** — the connection layer was rebuilt and made honest:
+**What is new in 2.2.0** (combined V2.1 production-readiness + V2.2 performance,
+responsiveness, GUI correctness & Connection Doctor):
 
-- **Reliable ESP32 link.** A proper connection state machine (discovering →
-  connecting → connected → degraded → stale → reconnecting) with a session
-  guard, enforced heartbeat timeouts, and jittered exponential backoff instead
-  of a constant one-second reconnect loop. A device that accepts a socket and
-  immediately drops no longer makes the app spin.
-- **The diagram tells the truth.** The link animation now reflects real health:
-  solid flow when connected, slower when degraded, frozen and dimmed when stale,
-  idle when disconnected — no packets are implied when none arrive. The Wi-Fi
-  node shows the real status, RSSI, latency and packet loss.
-- **Harder shutdown.** One failing subsystem can no longer leak a thread, skip
-  the database flush, or leave a dead window behind.
-- **Safer logs.** URL-embedded passwords and webhook tokens are redacted before
-  they can reach a log file or a support bundle.
-- **More tests.** A deterministic fake ESP32 with fault injection, plus
-  coverage that builds and renders every screen in English and Persian.
+- **Connection Doctor (EN/FA).** Deterministic 5-stage ESP32 self-diagnosis
+  (`discovery` → `link` → `handshake` → `heartbeat` → `telemetry`) in the
+  Diagnostics page with actionable English and Persian recovery guidance, also
+  recorded in redacted support bundles.
+- **Responsive, non-blocking UI.** Periodic health checks, Diagnostics page
+  refresh/support-bundle export, History SQLite range queries, and Data page
+  backup/optimize/export now run off the GUI thread; display snapshots coalesce
+  on congestion without dropping control or alert events.
+- **Faster charts & zero text clipping.** `LiveChart` uses bounded `O(1)`
+  deques, skips hidden repaints until shown, and uses `O(log n)` binary-search
+  hover lookup. Custom-painted widgets (`TemperatureGauge`, `FanVisualizer`,
+  `Schematic`, `StatusBadge`) fit text cleanly in English and Persian.
+- **Accurate cooling control & history integrity.** Automatic cooling and
+  safety overrides reliably command the firmware, desktop alert notifications
+  are wired end-to-end, wide history ranges aggregate in SQLite without
+  truncating newest data or inflating time-above across sampling gaps, and
+  persisted `sample_interval_ms` is applied on startup and live updates.
+- **Release & privacy integrity.** `checksums.sha256` now includes
+  `setup.exe`, version consistency is enforced across all package/installer
+  metadata, and structured/PEM secrets are redacted from logs and bundles.
 
 ### Download and run (Windows 10/11, 64-bit)
 
 **One-click installer — recommended**
 
-1. Download the **`...-setup.exe`** asset below.
+1. Download **`SmartCoolingController-2.2.0-setup.exe`** below.
 2. Double-click it. It installs for the current user only, so no administrator
    password is needed.
 3. Launch **Smart Cooling Controller** from the Start menu.
 
 **Portable build — nothing installed**
 
-1. Download the **`...-windows-x86_64.zip`** asset below.
+1. Download **`SmartCoolingController-2.2.0-windows-x86_64.zip`** below.
 2. Unzip anywhere and run `SmartCoolingController.exe`.
 
 No Python installation is required for either option.
@@ -42,14 +48,14 @@ No Python installation is required for either option.
 
 **نصب یک‌کلیکی (پیشنهادی)**
 
-1. فایل **`...-setup.exe`** را از بخش Assets همین صفحه دانلود کنید.
+1. فایل **`SmartCoolingController-2.2.0-setup.exe`** را از بخش Assets همین صفحه دانلود کنید.
 2. روی آن دوبار کلیک کنید؛ برنامه فقط برای کاربر جاری نصب می‌شود و به رمز
    مدیر (Administrator) نیازی نیست.
 3. از منوی Start برنامه **Smart Cooling Controller** را اجرا کنید.
 
 **نسخهٔ همراه (بدون نصب)**
 
-1. فایل **`...-windows-x86_64.zip`** را دانلود کنید.
+1. فایل **`SmartCoolingController-2.2.0-windows-x86_64.zip`** را دانلود کنید.
 2. هر جایی که خواستید باز کنید و فایل `SmartCoolingController.exe` را اجرا کنید.
 
 در هیچ‌کدام از این دو روش نیازی به نصب پایتون نیست.
@@ -57,7 +63,7 @@ No Python installation is required for either option.
 ### Verify your download (optional)
 
 ```powershell
-Get-FileHash .\SmartCoolingController-2.0.0-setup.exe -Algorithm SHA256
+Get-FileHash .\SmartCoolingController-2.2.0-setup.exe -Algorithm SHA256
 ```
 
 Compare the result with `checksums.sha256` on this release.
@@ -66,10 +72,10 @@ Compare the result with `checksums.sha256` on this release.
 
 | Asset | Description |
 | --- | --- |
-| `...-setup.exe` | Per-user installer (Inno Setup). |
-| `...-windows-x86_64.zip` | Portable frozen build. |
-| `...-source.zip` | Full source tree. |
-| `checksums.sha256` | SHA-256 of every asset. |
+| `SmartCoolingController-2.2.0-setup.exe` | Per-user installer (Inno Setup). |
+| `SmartCoolingController-2.2.0-windows-x86_64.zip` | Portable frozen build. |
+| `SmartCoolingController-2.2.0-source.zip` | Full source tree. |
+| `checksums.sha256` | SHA-256 of every asset (including `setup.exe`). |
 | `installer-manifest.json` | Build provenance. |
 
 ### What is verified before release
@@ -77,7 +83,5 @@ Compare the result with `checksums.sha256` on this release.
 Every tag is built on Windows CI, which runs the full test suite, lints and
 type-checks the tree, freezes the bundle, launches the frozen executable
 head-less to prove the Qt/widget/service stack was collected, compiles the
-installer and only then publishes these files.
-
----
-_Release notes assembled by an AI agent (OpenHands) on behalf of the maintainer._
+installer, verifies `setup.exe` is in `checksums.sha256`, and only then
+publishes these files.
