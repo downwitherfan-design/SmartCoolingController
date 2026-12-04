@@ -76,11 +76,12 @@ class HealthService:
 class DiagnosticsService:
     """Collects and redacts diagnostic information for support."""
 
-    def __init__(self, *, paths, persistence, registry, connection=None) -> None:
+    def __init__(self, *, paths, persistence, registry, connection=None, doctor=None) -> None:
         self._paths = paths
         self._persistence = persistence
         self._registry = registry
         self._connection = connection
+        self._doctor = doctor
 
     def environment(self) -> dict[str, Any]:
         return {
@@ -138,6 +139,11 @@ class DiagnosticsService:
                 bundle["connection"] = self._connection.diagnostics_snapshot()
             except Exception as exc:  # noqa: BLE001
                 bundle["connection"] = {"error": str(exc)}
+        if self._doctor is not None and self._doctor.last_report is not None:
+            try:
+                bundle["connection_doctor"] = self._doctor.last_report.to_dict()
+            except Exception as exc:  # noqa: BLE001
+                bundle["connection_doctor"] = {"error": str(exc)}
         return redact(bundle)
 
 

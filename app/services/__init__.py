@@ -41,7 +41,9 @@ from app.core.paths import AppPaths
 from app.hardware.registry import HardwareRegistry
 from app.network.connection import TOPIC_STATE, ConnectionManager
 from app.persistence import Persistence
+from app.protocol.discovery import UdpDiscovery
 from app.services.alerts import AlertService, default_rules
+from app.services.connection_doctor import ConnectionDoctor
 from app.services.cooling_control import CoolingController
 from app.services.export import ExportService
 from app.services.health import DiagnosticsService, HealthService
@@ -128,11 +130,17 @@ class ApplicationServices:
         self.cooling = CoolingController(self.bus)
         self.cooling.set_apply_command(self.connection.send_command)
         self.health = HealthService(self.bus)
+        self.doctor = ConnectionDoctor(
+            connection=self.connection,
+            discovery=UdpDiscovery(port=self.config.esp32.discovery_port),
+            config=self.config,
+        )
         self.diagnostics = DiagnosticsService(
             paths=self.paths,
             persistence=self._require_persistence(),
             registry=self.registry,
             connection=self.connection,
+            doctor=self.doctor,
         )
 
         self._persist_queue: DropOldestQueue = DropOldestQueue(PERSIST_QUEUE_SIZE)
@@ -228,7 +236,8 @@ class ApplicationServices:
         self.cooling.set_mode(ControllerMode.AUTO)
 
         if self.config.general.start_telemetry:
-            self.telemetry.start()
+            self.telemetry.set_interval(self.config.telemetry.sample_interval_ms / 1000.0)
+        self.telemetry.start()
 
         self.connection.start()
         if self.config.general.auto_connect_esp32 and not simulate:
@@ -536,6 +545,7 @@ class ApplicationServices:
         self.config = self.config_store.update(**sections)
         # A few settings are read live by long-running services, so push them
         # through rather than waiting for the next restart.
+        self.telemetry.set_interval(self.config.telemetry.sample_interval_ms / 1000.0)
         self.connection.set_stale_after_s(self.config.telemetry.stale_after_s)
         self.telemetry.analyser.set_rapid_rise_threshold(
             self.config.alerts.rapid_rise_c_per_min

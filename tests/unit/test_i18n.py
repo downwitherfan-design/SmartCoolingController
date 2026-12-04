@@ -79,3 +79,14 @@ def test_translator_accepts_string_language_literals() -> None:
     assert Translator("en").is_rtl is False
 
 
+
+
+def test_every_connection_doctor_stage_and_status_is_translated() -> None:
+    from app.services.connection_doctor import DOCTOR_STAGES, DoctorStatus
+
+    for stage in DOCTOR_STAGES:
+        assert f"doctor.stage.{stage}" in _EN
+        assert f"doctor.stage.{stage}" in _FA
+    for status in DoctorStatus:
+        assert f"doctor.status.{status.value}" in _EN
+        assert f"doctor.status.{status.value}" in _FA

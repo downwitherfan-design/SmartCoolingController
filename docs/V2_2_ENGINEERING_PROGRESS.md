@@ -166,3 +166,51 @@ covering index (~14%), a larger page cache (no effect) and a single grouped scan
 pair of queries is kept. The single-scan experiment was reverted.
 
 Quality gates: `ruff` clean, `mypy` clean (95 files), `pytest` 400 passed.
+
+## V2.2 Completion + Connection Doctor
+
+### Performance & non-blocking GUI fixes
+- `app/ui/widgets/charts.py` (`LiveChart`): replaced `O(n)` front-slicing with
+  `collections.deque(maxlen=capacity)`, suppressed `curve.setData()` while the
+  chart or series is hidden (flushing accumulated points on `showEvent()` /
+  `set_series_visible(key, True)`), and replaced the `O(n)` hover scan with
+  `O(log n)` `bisect_left` (`_nearest_index`).
+- `app/ui/pages/history.py`: added `reload_async()` with a monotonically
+  increasing generation guard and disposal guard, wired to `on_shown()` and
+  `range_changed` so SQLite range queries never block the GUI thread.
+- `app/ui/pages/diagnostics.py`: `on_shown()` now applies `last_report`
+  immediately and triggers `health.check()` off-thread; `_create_bundle()` now
+  runs off-thread with button locking and disposal guard.
+- `app/ui/pages/data.py`: added `reload_async()` and off-thread workers for
+  `_backup`, `_optimize`, and `_export`.
+
+### Latent defects found and fixed during verification
+- `app/ui/widgets/atoms.py` (`StatusBadge`): `set_status()` and `set_text()`
+  now call `updateGeometry()` so badges whose text grows after initial layout
+  (for example after an async refresh) resize instead of clipping to `1px`.
+- `app/services/__init__.py`: persisted `telemetry.sample_interval_ms` is now
+  applied to `TelemetryEngine` in both `start()` and `update_config()` (was
+  previously reset to `500 ms` on every restart).
+- `app/protocol/mock_esp32.py` & `app/network/connection.py`: `MockEsp32.start()`
+  now records the OS-assigned port when bound with `port=0`, and
+  `enable_mock()` returns `mock.port` rather than the raw `0`.
+
+### Feature expansion — Connection Doctor
+- New `app/services/connection_doctor.py`: deterministic 5-stage ESP32
+  self-diagnosis (`discovery`, `link`, `handshake`, `heartbeat`, `telemetry`)
+  backed by real `ConnectionManager` / `ConnectionDiagnostics` measurements
+  and actionable EN/FA recovery hints (`app/ui/i18n.py`).
+- Integrated into `DiagnosticsPage` (runs off the GUI thread, full EN/FA
+  retranslation, 0 GUI audit defects) and included in the redacted support
+  bundle when run.
+
+### New tests
+- `tests/ui/test_charts_perf.py`: chart deque bounds, hidden-chart repaint
+  suppression + flush-on-show, binary-search hover lookup, and off-thread GUI
+  execution for `HistoryPage`, `DiagnosticsPage`, and `DataPage`.
+- `tests/integration/test_soak.py`: bounded soak workload against simulated
+  hardware + in-process `MockEsp32`, verifying sustained telemetry, bounded
+  memory growth (`tracemalloc`), fast shutdown, and zero leaked threads.
+- `tests/unit/test_connection_doctor.py` & `tests/unit/test_i18n.py`: all 5
+  stages across disconnected, live `MockEsp32`, protocol mismatch, support
+  bundle integration, and EN/FA UI execution.
