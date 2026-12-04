@@ -100,6 +100,8 @@ class MockEsp32:
         self._server = await asyncio.start_server(
             self._handle_client, self.host, self.port
         )
+        if self.port == 0 and self._server.sockets:
+            self.port = int(self._server.sockets[0].getsockname()[1])
         self._started.set()
         _log.info("mock ESP32 listening on ws://%s:%d", self.host, self.port)
         self._spawn(self._simulation_loop())

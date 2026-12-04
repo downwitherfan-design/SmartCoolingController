@@ -10,9 +10,11 @@ samples that window contained.
 
 from __future__ import annotations
 
+import threading
 from datetime import datetime
 from typing import TypedDict
 
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout
 
 from app.models.telemetry import TelemetrySnapshot
@@ -62,12 +64,14 @@ class HistoryPage(ScrollPage):
     icon_name = "history"
     wants_snapshots = False
 
+    _range_loaded = Signal(int, object, object)
+
     def build_body(self) -> None:
         layout = self.body
 
         header = QHBoxLayout()
         header.addWidget(SectionHeader(self.tr_.t("history.title"), self.tr_.t("history.subtitle")), 1)
-        self.row_badge = StatusBadge(self.theme, self.tr_, "", tone="text_muted")
+        self.row_badge = StatusBadge(self.theme, self.tr_, "—", tone="text_muted")
         header.addWidget(self.row_badge)
         layout.addLayout(header)
 
@@ -98,7 +102,7 @@ class HistoryPage(ScrollPage):
         self.chart_panel.add_series("gpu", self.tr_.t("dash.gpu"), unit="°C", color_index=1)
         self.chart_panel.add_series("fan", self.tr_.t("dash.fan_pwm"), unit="%", color_index=2)
         self.chart_panel.setMinimumHeight(360)
-        self.chart_panel.chart.range_changed.connect(self.reload)
+        self.chart_panel.chart.range_changed.connect(self.reload_async)
         self.chart_panel.series_visibility_changed.connect(self._on_series_visibility)
         self._apply_chart_settings()
         layout.addWidget(self.chart_panel, 1)
@@ -128,6 +132,9 @@ class HistoryPage(ScrollPage):
         self._range = DEFAULT_RANGE
         self._shown_once = False
         self._last_stats: dict[str, float | None] = {}
+        self._load_gen = 0
+        self._disposed = False
+        self._range_loaded.connect(self._on_range_loaded)
 
     # -- data --------------------------------------------------------------
 
@@ -150,19 +157,51 @@ class HistoryPage(ScrollPage):
             self._range = _RANGE_BY_SETTING.get(
                 self.services.config.charts.default_range.value, DEFAULT_RANGE
             )
-        self.reload(self._range)
+        self.reload_async(self._range)
 
-    def reload(self, range_key: str = DEFAULT_RANGE) -> None:
+    def _resolve_window(self, range_key: str) -> tuple[float, float, int]:
         self._range = range_key
         self.chart_panel.set_range_active(range_key)
         preset = next((r for r in RANGES if r[0] == range_key), RANGES[0])
         _, _, hours, bucket_s = preset
         until = datetime.now().timestamp()
         since = until - hours * 3600
-        self._render(since, until, bucket_s)
+        return since, until, bucket_s
 
-    def _render(self, since: float, until: float, bucket_s: int) -> None:
-        """Load and draw one range.
+    def reload(self, range_key: str = DEFAULT_RANGE) -> None:
+        """Synchronous range load (used by deterministic tests and direct callers)."""
+        since, until, bucket_s = self._resolve_window(range_key)
+        self._load_gen += 1
+        points, stats = self._query_range(since, until, bucket_s)
+        self._apply(points, stats)
+
+    def reload_async(self, range_key: str = DEFAULT_RANGE) -> None:
+        """Load a range off the GUI thread, dropping stale results if superseded."""
+        since, until, bucket_s = self._resolve_window(range_key)
+        self._load_gen += 1
+        gen = self._load_gen
+
+        def _worker() -> None:
+            points, stats = self._query_range(since, until, bucket_s)
+            if not self._disposed:
+                self._range_loaded.emit(gen, points, stats)
+
+        threading.Thread(target=_worker, name="HistoryQuery", daemon=True).start()
+
+    def _on_range_loaded(self, gen: int, points: object, stats: object) -> None:
+        if self._disposed or gen != self._load_gen:
+            return
+        if isinstance(points, list) and isinstance(stats, dict):
+            self._apply(points, stats)
+
+    def teardown(self) -> None:
+        self._disposed = True
+        super().teardown()
+
+    def _query_range(
+        self, since: float, until: float, bucket_s: int
+    ) -> tuple[list[SeriesPoint], dict[str, float | None]]:
+        """Query one range from SQLite, falling back to the in-memory ring.
 
         The database path aggregates inside SQLite, so the whole range is drawn
         (never a row-capped prefix that would hide the newest data) and the
@@ -187,7 +226,7 @@ class HistoryPage(ScrollPage):
             rows = _rows_from_history(self.services.telemetry.history(), since, until)
             points = _bucket_rows(rows, bucket_s)
             stats = _summarise(rows, interval_s, threshold)
-        self._apply(points, stats)
+        return points, stats
 
     def _apply(self, points: list[SeriesPoint], stats: dict[str, float | None]) -> None:
         samples = int(stats.get("samples") or 0)

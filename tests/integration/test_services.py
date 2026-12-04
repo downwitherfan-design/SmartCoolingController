@@ -355,7 +355,11 @@ def test_export_crosses_the_old_row_limit_without_loss(services) -> None:
     from app.models.telemetry import TelemetrySnapshot
 
     count = 120_000
-    start = datetime(2026, 1, 1, tzinfo=UTC)
+    # Anchor inside the active retention window (120 000 s ≈ 33.3 h < 7 d) and
+    # stop before ``now - 60 s`` so neither the retention pruner nor live
+    # telemetry ticks race the exported count.
+    end = datetime.now(UTC) - timedelta(seconds=60)
+    start = end - timedelta(seconds=count - 1)
     batch = []
     for index in range(count):
         snapshot = TelemetrySnapshot(
@@ -367,7 +371,9 @@ def test_export_crosses_the_old_row_limit_without_loss(services) -> None:
         batch.append(snapshot)
     services.persistence.snapshots.insert_many(batch)
 
-    result = services.export.export_range(since=0.0, fmt=ExportFormat.CSV, name="crossing")
+    result = services.export.export_range(
+        since=start.timestamp(), until=end.timestamp(), fmt=ExportFormat.CSV, name="crossing"
+    )
 
     assert result.row_count == count
     lines = result.path.read_text(encoding="utf-8").splitlines()

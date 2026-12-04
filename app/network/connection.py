@@ -466,7 +466,7 @@ class ConnectionManager:
         return DiscoveredDevice(
             device_id=mock.device_id,
             host=host,
-            port=port,
+            port=mock.port,
             nickname=mock.nickname,
             firmware_version=mock.firmware,
             is_mock=True,

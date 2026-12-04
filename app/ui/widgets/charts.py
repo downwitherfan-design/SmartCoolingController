@@ -14,6 +14,8 @@ lines with hover tooltips (spec §34).
 
 from __future__ import annotations
 
+from bisect import bisect_left
+from collections import deque
 from dataclasses import dataclass
 
 import pyqtgraph as pg
@@ -70,7 +72,8 @@ class LiveChart(ThemedWidget):
         self._capacity = capacity
         self._series: dict[str, ChartSeries] = {}
         self._curves: dict[str, pg.PlotDataItem] = {}
-        self._data: dict[str, tuple[list[float], list[float]]] = {}
+        self._data: dict[str, tuple[deque[float], deque[float]]] = {}
+        self._dirty_series: set[str] = set()
         self._markers: list[EventMarker] = []
         self._marker_items: list[pg.InfiniteLine] = []
         self._paused = False
@@ -135,7 +138,7 @@ class LiveChart(ThemedWidget):
         curve.setClipToView(self._lightweight)
         curve.setDownsampling(auto=self._lightweight, method="peak")
         self._curves[key] = curve
-        self._data[key] = ([], [])
+        self._data[key] = (deque(maxlen=self._capacity), deque(maxlen=self._capacity))
 
     def set_series_visible(self, key: str, visible: bool) -> None:
         series = self._series.get(key)
@@ -145,11 +148,30 @@ class LiveChart(ThemedWidget):
         curve = self._curves.get(key)
         if curve is not None:
             curve.setVisible(visible)
+            if visible and key in self._dirty_series and self.isVisible():
+                self._flush_series(key)
 
     def series_keys(self) -> list[str]:
         return list(self._series)
 
     # -- data --------------------------------------------------------------
+
+    def _flush_series(self, key: str) -> None:
+        store = self._data.get(key)
+        curve = self._curves.get(key)
+        if store is None or curve is None:
+            return
+        xs, ys = store
+        curve.setData(list(xs), list(ys))
+        self._dirty_series.discard(key)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._dirty_series:
+            for key in list(self._dirty_series):
+                series = self._series.get(key)
+                if series is not None and series.visible:
+                    self._flush_series(key)
 
     def append_point(self, key: str, timestamp: float, value: float | None) -> None:
         if value is None or self._paused:
@@ -160,21 +182,28 @@ class LiveChart(ThemedWidget):
         xs, ys = store
         xs.append(timestamp)
         ys.append(value)
-        if len(xs) > self._capacity:
-            del xs[: len(xs) - self._capacity]
-            del ys[: len(ys) - self._capacity]
-        self._curves[key].setData(xs, ys)
+        series = self._series.get(key)
+        if not self.isVisible() or (series is not None and not series.visible):
+            self._dirty_series.add(key)
+            return
+        self._flush_series(key)
 
     def set_points(self, key: str, points: list[tuple[float, float]]) -> None:
         store = self._data.get(key)
         if store is None:
             return
-        xs = [p[0] for p in points][-self._capacity :]
-        ys = [p[1] for p in points][-self._capacity :]
+        tail = points[-self._capacity :]
+        xs = deque((p[0] for p in tail), maxlen=self._capacity)
+        ys = deque((p[1] for p in tail), maxlen=self._capacity)
         self._data[key] = (xs, ys)
-        self._curves[key].setData(xs, ys)
+        series = self._series.get(key)
+        if not self.isVisible() or (series is not None and not series.visible):
+            self._dirty_series.add(key)
+            return
+        self._flush_series(key)
 
     def clear(self) -> None:
+        self._dirty_series.clear()
         for key, (xs, ys) in self._data.items():
             xs.clear()
             ys.clear()
@@ -238,12 +267,14 @@ class LiveChart(ThemedWidget):
         for key, series in self._series.items():
             if not series.visible:
                 continue
-            xs, ys = self._data.get(key, ([], []))
-            if not xs:
+            store = self._data.get(key)
+            if not store or not store[0]:
                 continue
-            nearest = min(range(len(xs)), key=lambda i: abs(xs[i] - point.x()))
+            xs_list = list(store[0])
+            ys_list = list(store[1])
+            nearest = _nearest_index(xs_list, point.x())
             lines.append(
-                f"{series.label}: {self.tr_.number(ys[nearest], decimals=1)} {series.unit}".strip()
+                f"{series.label}: {self.tr_.number(ys_list[nearest], decimals=1)} {series.unit}".strip()
             )
         if not lines:
             self._tooltip.setVisible(False)
@@ -404,6 +435,17 @@ class ChartPanel(ThemedWidget):
         self.pause_button.setStyleSheet(
             f"color: {self.theme.palette.text_muted}; font-size: 11px;"
         )
+
+
+
+def _nearest_index(xs: list[float], target: float) -> int:
+    """Return the index in monotonic ``xs`` closest to ``target`` in O(log n)."""
+    pos = bisect_left(xs, target)
+    if pos <= 0:
+        return 0
+    if pos >= len(xs):
+        return len(xs) - 1
+    return pos - 1 if (target - xs[pos - 1]) <= (xs[pos] - target) else pos
 
 
 __all__ = ["ChartPanel", "ChartSeries", "EventMarker", "LiveChart"]

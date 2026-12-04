@@ -181,10 +181,12 @@ class StatusBadge(ThemedWidget):
     def set_status(self, text: str, tone: str | QColor) -> None:
         self._text = text
         self._tone = tone if isinstance(tone, str) else tone.name()
+        self.updateGeometry()
         self.update()
 
     def set_text(self, text: str) -> None:
         self._text = text
+        self.updateGeometry()
         self.update()
 
     def _tone_color(self) -> QColor:
