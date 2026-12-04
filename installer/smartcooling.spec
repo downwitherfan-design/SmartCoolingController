@@ -26,7 +26,7 @@ ROOT = SPEC_DIR.parent
 # The build script exports these before invoking PyInstaller; the defaults keep
 # a manual ``pyinstaller installer/smartcooling.spec`` run working.
 BUILD_ID = os.environ.get("SMARTCOOLING_BUILD_ID", "dev")
-APP_VERSION = os.environ.get("SMARTCOOLING_APP_VERSION", "2.2.0")
+APP_VERSION = os.environ.get("SMARTCOOLING_APP_VERSION", "2.3.0")
 
 # --- hidden imports --------------------------------------------------------
 # These packages resolve parts of themselves at runtime (plugins, backends or
@@ -136,7 +136,7 @@ a = Analysis(
     [str(ROOT / "run.py")],
     pathex=[str(ROOT)],
     binaries=[],
-    datas=[],
+    datas=[(str(ROOT / "app" / "resources" / "smartcooling.ico"), "app/resources")],
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
@@ -163,6 +163,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon=str(SPEC_DIR / "smartcooling.ico") if (SPEC_DIR / "smartcooling.ico").exists() else None,
     version=str(SPEC_DIR / "version_info.txt") if sys.platform == "win32" else None,
 )
 

@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -74,17 +75,15 @@ class NavigationRail(ThemedWidget):
 
         self.brand = QWidget()
         brand_layout = QHBoxLayout(self.brand)
-        brand_layout.setContentsMargins(SPACE["sm"], 0, SPACE["sm"], SPACE["lg"])
+        brand_layout.setContentsMargins(SPACE["sm"], 0, SPACE["sm"], SPACE["md"])
         brand_layout.setSpacing(SPACE["sm"])
         self.brand_icon = QLabel()
         self.brand_icon.setFixedSize(28, 28)
         brand_layout.addWidget(self.brand_icon)
         brand_text = QVBoxLayout()
-        brand_text.setSpacing(0)
+        brand_text.setSpacing(3)
         self.brand_title = QLabel()
         self.brand_title.setProperty("role", "subheading")
-        # The rail is a fixed narrow column; the product name and tagline are
-        # long enough to be clipped by a single-line QLabel, so let them wrap.
         self.brand_title.setWordWrap(True)
         brand_text.addWidget(self.brand_title)
         self.brand_sub = QLabel()
@@ -94,26 +93,41 @@ class NavigationRail(ThemedWidget):
         brand_layout.addLayout(brand_text, 1)
         layout.addWidget(self.brand)
 
+        # Scrollable nav body keeps footer badges visible on compact laptop screens.
+        nav_scroll = QScrollArea()
+        nav_scroll.setWidgetResizable(True)
+        nav_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        nav_scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        nav_container = QWidget()
+        nav_layout = QVBoxLayout(nav_container)
+        nav_layout.setContentsMargins(0, 0, 0, 0)
+        nav_layout.setSpacing(SPACE["xxs"])
         for section_key, entries in self.SECTIONS:
             label = QLabel()
             label.setObjectName("NavSection")
-            layout.addWidget(label)
+            nav_layout.addWidget(label)
             self._section_labels.append((label, section_key))
             for key, _label_key, icon in entries:
                 item = NavItem(key, "", icon)
                 item.clicked.connect(lambda _=False, k=key: self.page_requested.emit(k))
-                layout.addWidget(item)
+                nav_layout.addWidget(item)
                 self._items[key] = item
-
-        layout.addStretch(1)
+        nav_layout.addStretch(1)
+        nav_scroll.setWidget(nav_container)
+        layout.addWidget(nav_scroll, 1)
 
         self.footer = QWidget()
         footer_layout = QVBoxLayout(self.footer)
-        footer_layout.setContentsMargins(SPACE["sm"], SPACE["md"], SPACE["sm"], 0)
+        footer_layout.setContentsMargins(SPACE["sm"], SPACE["sm"], SPACE["sm"], 0)
         footer_layout.setSpacing(SPACE["xs"])
-        self.connection_badge = ConnectionBadge(theme, translator, "", tone="text_faint")
+        self.connection_badge = ConnectionBadge(
+            theme, translator, translator.t("conn.disconnected"), tone="text_faint"
+        )
         footer_layout.addWidget(self.connection_badge)
-        self.health_badge = StatusBadge(theme, translator, "", tone="text_faint")
+        self.health_badge = StatusBadge(
+            theme, translator, translator.t("health.unknown"), tone="text_faint"
+        )
         footer_layout.addWidget(self.health_badge)
         layout.addWidget(self.footer)
 
@@ -166,15 +180,16 @@ class TopBar(ThemedWidget):
     def __init__(self, theme: Theme, translator: Translator, *, parent: QWidget | None = None) -> None:
         super().__init__(theme, translator, parent)
         self.setObjectName("TopBar")
-        self.setFixedHeight(64)
+        self.setFixedHeight(72)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(SPACE["xl"], SPACE["sm"], SPACE["xl"], SPACE["sm"])
         layout.setSpacing(SPACE["md"])
 
         titles = QVBoxLayout()
-        titles.setSpacing(0)
+        titles.setSpacing(2)
         self.title = QLabel()
         self.title.setProperty("role", "title")
+        self.title.setMinimumHeight(32)
         titles.addWidget(self.title)
         self.subtitle = QLabel()
         self.subtitle.setProperty("role", "caption")

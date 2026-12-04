@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
 from app.ui.design import SPACE
 from app.ui.i18n import Translator
 from app.ui.widgets.atoms import Card, SectionHeader
+from app.ui.widgets.base import qcolor
 
 
 class FormRow(QWidget):
@@ -139,7 +140,7 @@ class Switch(QAbstractButton):
         track_color.setAlphaF(0.18 + 0.82 * self._knob)
         if self._knob == 0.0:
             track_color = off_color
-        painter.setPen(QColor(self._theme.color("border_strong")))
+        painter.setPen(qcolor(self._theme.color("border_strong")))
         painter.setBrush(track_color)
         painter.drawRoundedRect(track, radius, radius)
 

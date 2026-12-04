@@ -15,8 +15,8 @@ Interaction rules that keep it feeling native:
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, Qt, Signal
-from PySide6.QtGui import QMouseEvent
+from PySide6.QtCore import QPoint, QRectF, Qt, Signal
+from PySide6.QtGui import QMouseEvent, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from app.core.enums import ConnectionState, MetricState
@@ -24,7 +24,7 @@ from app.models.telemetry import TelemetrySnapshot
 from app.ui.design import RADIUS, SPACE
 from app.ui.i18n import Translator
 from app.ui.widgets.atoms import StatusBadge
-from app.ui.widgets.base import ThemedWidget
+from app.ui.widgets.base import ThemedWidget, qcolor
 
 
 class CompactView(ThemedWidget):
@@ -44,7 +44,7 @@ class CompactView(ThemedWidget):
             | Qt.WindowType.WindowStaysOnTopHint
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setFixedSize(360, 118)
+        self.setFixedSize(368, 126)
         self._drag_origin: QPoint | None = None
         self._locked = False
         self._paused = False
@@ -60,7 +60,7 @@ class CompactView(ThemedWidget):
         self.title.setProperty("role", "caption")
         header.addWidget(self.title)
         header.addStretch(1)
-        self.connection = StatusBadge(self.theme, translator, "", tone="text_faint")
+        self.connection = StatusBadge(self.theme, translator, translator.t("conn.disconnected"), tone="text_faint")
         header.addWidget(self.connection)
         layout.addLayout(header)
 
@@ -116,7 +116,7 @@ class CompactView(ThemedWidget):
 
     def set_connection(self, state: ConnectionState) -> None:
         self._state = state.value
-        self.connection.set_status(state.value, self.theme.color(_state_token(state.value)))
+        self.connection.set_status(self.tr_.t(f"conn.{state.value}"), self.theme.color(_state_token(state.value)))
 
     def update_snapshot(self, snapshot: TelemetrySnapshot) -> None:
         self.cpu.setText(_temperature(snapshot.cpu.temperature, snapshot.cpu.state, self.tr_))
@@ -161,6 +161,18 @@ class CompactView(ThemedWidget):
         menu.addSeparator()
         menu.addAction(self.tr_.t("tray.exit"), self.exit_requested.emit)
         menu.exec(event.globalPos())
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
+        path = QPainterPath()
+        path.addRoundedRect(rect, float(RADIUS["lg"]), float(RADIUS["lg"]))
+        painter.fillPath(path, qcolor(self.theme.palette.surface_raised))
+        painter.setPen(QPen(qcolor(self.theme.palette.border_strong), 1.5))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(path)
+        painter.end()
 
     def apply_theme(self) -> None:
         palette = self.theme.palette

@@ -35,7 +35,7 @@ from app.models.sensors import SensorDescriptor
 from app.ui.design import SPACE, TYPE, Theme
 from app.ui.i18n import Translator
 from app.ui.icons import make_icon, paint_icon
-from app.ui.widgets.base import ThemedWidget, draw_fitted_text
+from app.ui.widgets.base import ThemedWidget, draw_fitted_text, qcolor
 
 
 def _label(text: str, role: str = "body", parent: QWidget | None = None) -> QLabel:
@@ -191,8 +191,8 @@ class StatusBadge(ThemedWidget):
 
     def _tone_color(self) -> QColor:
         if self._tone.startswith("#") or self._tone.startswith("rgba"):
-            return QColor(self._tone)
-        return QColor(self.theme.color(self._tone))
+            return qcolor(self._tone)
+        return qcolor(self.theme.color(self._tone))
 
     def sizeHint(self) -> QSize:
         width = self.fontMetrics().horizontalAdvance(self._text) + (34 if self._show_dot else 20)
@@ -350,24 +350,20 @@ class MetricCard(ThemedWidget):
         self._sparkline: Sparkline | None = None
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(SPACE["lg"], SPACE["lg"], SPACE["lg"], SPACE["lg"])
-        layout.setSpacing(SPACE["sm"])
+        layout.setContentsMargins(SPACE["md"], SPACE["md"], SPACE["md"], SPACE["md"])
+        layout.setSpacing(SPACE["xs"])
 
         head = QHBoxLayout()
-        head.setSpacing(SPACE["sm"])
+        head.setSpacing(SPACE["xs"])
         self.icon_label = QLabel()
-        self.icon_label.setFixedSize(20, 20)
+        self.icon_label.setFixedSize(18, 18)
         head.addWidget(self.icon_label)
         self.title_label = _label(title, "subheading")
-        # The title is the card's self-description; never let it be clipped.
-        # Qt interprets a non-zero minimum as the sizeHint floor, so this is
-        # effectively "size to the longest word, wrap the rest".
+        # Give the title the full card width by placing the state badge on its
+        # own row underneath so narrow dashboard tiles never squash the title.
         self.title_label.setWordWrap(True)
         self.title_label.setMinimumWidth(1)
         head.addWidget(self.title_label, 1)
-        self.badge = MetricStateBadge(theme, translator, "")
-        self.badge.setVisible(False)
-        head.addWidget(self.badge)
         self.pin_button = QPushButton()
         self.pin_button.setProperty("variant", "ghost")
         self.pin_button.setProperty("iconOnly", "true")
@@ -377,6 +373,10 @@ class MetricCard(ThemedWidget):
         self.pin_button.clicked.connect(self.pin_toggled.emit)
         head.addWidget(self.pin_button)
         layout.addLayout(head)
+
+        self.badge = MetricStateBadge(theme, translator, "")
+        self.badge.setVisible(False)
+        layout.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignLeft)
 
         self.value_label = _label("—", "display")
         self.value_label.setMinimumHeight(42)

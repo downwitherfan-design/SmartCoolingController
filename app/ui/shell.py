@@ -162,7 +162,7 @@ class MainWindow(QMainWindow):
         self._health_timer.setInterval(HEALTH_INTERVAL_MS)
         self._health_timer.timeout.connect(self._health_worker.request)
         self._health_timer.start()
-        self._health_worker.request()
+        QTimer.singleShot(200, self._health_worker.request)
 
         last = services.config.window.selected_page or "dashboard"
         self.show_page(last if last in PAGE_CLASSES else "dashboard")
@@ -180,6 +180,13 @@ class MainWindow(QMainWindow):
         )
 
     def _app_icon(self) -> QIcon:
+        from pathlib import Path
+
+        ico = Path(__file__).resolve().parents[1] / "resources" / "smartcooling.ico"
+        if ico.exists():
+            icon = QIcon(str(ico))
+            if not icon.isNull():
+                return icon
         return make_icon("fan", self.theme.color("primary"), 64)
 
     def _build_ui(self) -> None:
@@ -465,8 +472,7 @@ class MainWindow(QMainWindow):
         snapshot = self.services.telemetry.last_snapshot
         if snapshot is not None:
             page.on_snapshot(snapshot)
-        with contextlib.suppress(Exception):
-            self.services.update_config(window={"selected_page": key})
+        self.services.config.window.selected_page = key
 
     def _create_page(self, key: str) -> Page | None:
         page_class = PAGE_CLASSES[key]
@@ -683,7 +689,7 @@ class MainWindow(QMainWindow):
                 page.retranslate()
 
         if rebuild_pages and self._pages:
-            self._rebuild_visible_page()
+            self._rebuild_all_pages()
         if retranslate:
             self.rail.retranslate()
             self.topbar.retranslate()

@@ -20,7 +20,7 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 from app.core.enums import FanResponseState, FanState
 from app.ui.design import TYPE, Theme
 from app.ui.i18n import Translator
-from app.ui.widgets.base import ThemedWidget, draw_fitted_text, draw_glow
+from app.ui.widgets.base import ThemedWidget, draw_fitted_text, draw_glow, qcolor
 
 
 class FanVisualizer(ThemedWidget):
@@ -109,10 +109,10 @@ class FanVisualizer(ThemedWidget):
             draw_glow(painter, rect, color, strength=0.18, radius_factor=1.05)
 
         # Outer housing ring.
-        painter.setPen(QColor(self.theme.palette.border))
+        painter.setPen(qcolor(self.theme.palette.border))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawEllipse(center, radius - 2, radius - 2)
-        painter.setPen(QColor(self.theme.palette.border_strong))
+        painter.setPen(qcolor(self.theme.palette.border_strong))
         painter.drawEllipse(center, radius - 8, radius - 8)
 
         self._paint_blades(painter, center, radius - 12, color)
@@ -147,43 +147,57 @@ class FanVisualizer(ThemedWidget):
         painter.restore()
 
     def _paint_hub(self, painter: QPainter, center: QPointF, radius: float, color: QColor) -> None:
-        hub = max(16.0, radius * 0.22)
+        hub = max(24.0, radius * 0.29)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(self.theme.palette.surface_raised))
+        painter.setBrush(qcolor(self.theme.palette.surface_raised))
         painter.drawEllipse(center, hub, hub)
-        painter.setPen(QColor(self.theme.palette.border_strong))
+        painter.setPen(qcolor(self.theme.palette.border_strong))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawEllipse(center, hub, hub)
 
-        # Central RPM / PWM readout.
-        main = self.tr_.t("dash.rpm_unavailable") if self._rpm is None else self.tr_.number(self._rpm, grouping=True)
+        # Central RPM / PWM readout — non-overlapping upper value & lower unit.
+        if self._rpm is None:
+            main = self.tr_.t("dash.rpm_unavailable")
+            font = QFont(self.font())
+            font.setPointSizeF(TYPE["caption"] - 1)
+            font.setWeight(QFont.Weight.DemiBold)
+            painter.setFont(font)
+            painter.setPen(qcolor(self.theme.palette.text_faint))
+            box_w = hub * 1.85
+            box_h = hub * 1.5
+            draw_fitted_text(
+                painter,
+                main,
+                QRectF(center.x() - box_w / 2, center.y() - box_h / 2, box_w, box_h),
+                Qt.AlignmentFlag.AlignCenter,
+                wrap=True,
+            )
+            return
+
+        main = self.tr_.number(self._rpm, grouping=True)
         font = QFont(self.font())
-        font.setPointSizeF(TYPE["heading"] if self._rpm is not None else TYPE["caption"])
+        font.setPointSizeF(TYPE["heading"])
         font.setWeight(QFont.Weight.DemiBold)
         painter.setFont(font)
-        painter.setPen(QColor(self.theme.palette.text) if self._rpm is not None else QColor(self.theme.palette.text_faint))
-        # The unavailable message is a sentence, so it wraps and is fitted to the
-        # hub box instead of overflowing the blades it used to be clipped by.
-        box_w = min(radius * 1.5, hub * 2.8)
-        box_h = max(hub * 2.4, radius * 0.5)
+        painter.setPen(qcolor(self.theme.palette.text))
+        val_w = hub * 1.75
+        val_h = hub * 0.85
         draw_fitted_text(
             painter,
             main,
-            QRectF(center.x() - box_w / 2, center.y() - box_h / 2, box_w, box_h),
+            QRectF(center.x() - val_w / 2, center.y() - hub * 0.68, val_w, val_h),
             Qt.AlignmentFlag.AlignCenter,
-            wrap=True,
         )
-        if self._rpm is not None:
-            unit_font = QFont(self.font())
-            unit_font.setPointSizeF(TYPE["caption"] - 1)
-            painter.setFont(unit_font)
-            painter.setPen(QColor(self.theme.palette.text_muted))
-            draw_fitted_text(
-                painter,
-                self.tr_.t("unit.rpm"),
-                QRectF(center.x() - hub, center.y() + 3, hub * 2, 14),
-                Qt.AlignmentFlag.AlignCenter,
-            )
+        unit_font = QFont(self.font())
+        unit_font.setPointSizeF(TYPE["caption"] - 2)
+        painter.setFont(unit_font)
+        painter.setPen(qcolor(self.theme.palette.text_muted))
+        draw_fitted_text(
+            painter,
+            self.tr_.t("unit.rpm"),
+            QRectF(center.x() - val_w / 2, center.y() + hub * 0.18, val_w, hub * 0.52),
+            Qt.AlignmentFlag.AlignCenter,
+        )
 
     def apply_theme(self) -> None:
         self._update_animation()

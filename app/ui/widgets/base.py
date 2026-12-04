@@ -12,6 +12,8 @@ theme object is swapped once and every widget is told to restyle.
 
 from __future__ import annotations
 
+import re
+
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
     QColor,
@@ -30,10 +32,23 @@ from app.ui.design import Theme
 from app.ui.i18n import Translator
 from app.ui.icons import make_icon, paint_icon
 
+_RGBA_RE = re.compile(
+    r"^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$",
+    re.IGNORECASE,
+)
+
 
 def qcolor(value: str, alpha: float | None = None) -> QColor:
-    """Parse a theme colour token into a QColor, optionally overriding alpha."""
-    color = QColor(value)
+    """Parse a hex or CSS ``rgb()/rgba()`` colour token into a valid QColor."""
+    match = _RGBA_RE.match(value.strip())
+    if match:
+        r, g, b = int(match.group(1)), int(match.group(2)), int(match.group(3))
+        a_str = match.group(4)
+        a_val = float(a_str) if a_str is not None else 1.0
+        a_int = round(a_val * 255) if a_val <= 1.0 else round(a_val)
+        color = QColor(r, g, b, max(0, min(255, a_int)))
+    else:
+        color = QColor(value)
     if alpha is not None:
         color.setAlphaF(max(0.0, min(1.0, alpha)))
     return color
@@ -61,7 +76,7 @@ class ThemedWidget(QWidget):
         """Subclasses cache colours/icons here."""
 
     def color(self, token: str) -> QColor:
-        return QColor(self.theme.color(token))
+        return qcolor(self.theme.color(token))
 
     def icon(self, name: str, token: str = "text", size: int = 18):
         return make_icon(name, self.theme.color(token), size)
@@ -84,7 +99,7 @@ class ThemedFrame(QFrame):
         pass
 
     def color(self, token: str) -> QColor:
-        return QColor(self.theme.color(token))
+        return qcolor(self.theme.color(token))
 
 
 def add_shadow(widget: QWidget, *, blur: int = 24, y_offset: int = 6, alpha: int = 90) -> None:

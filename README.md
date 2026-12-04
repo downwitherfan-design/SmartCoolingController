@@ -37,9 +37,9 @@ attached to this repository's **Releases** page. The latest release lives at:
 
 | File | What it is | Direct link |
 | --- | --- | --- |
-| `SmartCoolingController-2.2.0-setup.exe` | The **installer**. Download, double-click, done. No Python, no administrator rights (per-user install). | `.../releases/latest/download/SmartCoolingController-2.2.0-setup.exe` |
-| `SmartCoolingController-2.2.0-windows-x86_64.zip` | The **portable** build. Unzip and run `SmartCoolingController.exe`; nothing is installed. | `.../releases/latest/download/SmartCoolingController-2.2.0-windows-x86_64.zip` |
-| `SmartCoolingController-2.2.0-source.zip` | Full source, buildable with the pinned toolchain. | `.../releases/latest/download/SmartCoolingController-2.2.0-source.zip` |
+| `SmartCoolingController-2.3.0-setup.exe` | The **installer**. Download, double-click, done. No Python, no administrator rights (per-user install). | `.../releases/latest/download/SmartCoolingController-2.3.0-setup.exe` |
+| `SmartCoolingController-2.3.0-windows-x86_64.zip` | The **portable** build. Unzip and run `SmartCoolingController.exe`; nothing is installed. | `.../releases/latest/download/SmartCoolingController-2.3.0-windows-x86_64.zip` |
+| `SmartCoolingController-2.3.0-source.zip` | Full source, buildable with the pinned toolchain. | `.../releases/latest/download/SmartCoolingController-2.3.0-source.zip` |
 
 Verify a download before running it with
 `Get-FileHash <file> -Algorithm SHA256` and compare against `checksums.sha256`

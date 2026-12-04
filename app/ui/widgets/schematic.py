@@ -312,10 +312,13 @@ class Schematic(ThemedWidget):
         surface = QColor(self.theme.palette.surface_raised)
         painter.fillPath(path, surface)
 
+        # Reset brush to NoBrush so drawPath only strokes the border instead of
+        # refilling the node with whatever brush _paint_particles left active.
         border = QColor(color)
         border.setAlphaF(1.0 if (hovered or active) else 0.45)
-        pen = QPen(border, 2.0 if (hovered or active) else 1.4)
+        pen = QPen(border, 2.2 if (hovered or active) else 1.5)
         painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(path)
 
         icon_rect = QRectF(rect.left() + 16, rect.top() + 16, 30, 30)

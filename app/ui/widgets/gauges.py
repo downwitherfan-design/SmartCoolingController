@@ -23,7 +23,7 @@ from app.core.enums import MetricState, ThermalState, ThermalTrend
 from app.core.units import format_rate
 from app.ui.design import TYPE, Theme
 from app.ui.i18n import Translator
-from app.ui.widgets.base import ThemedWidget, draw_arc_track, draw_fitted_text, draw_glow
+from app.ui.widgets.base import ThemedWidget, draw_arc_track, draw_fitted_text, draw_glow, qcolor
 
 
 class _ValueAnimator:
@@ -168,7 +168,7 @@ class _ArcGauge(ThemedWidget):
         arc_rect = rect.adjusted(thickness / 2, thickness / 2, -thickness / 2, -thickness / 2)
 
         color = self.color(self._tone)
-        track = QColor(self.theme.palette.border_strong)
+        track = qcolor(self.theme.palette.border_strong)
 
         if self.theme.show_glow and self._animator.current is not None:
             fraction = self._fraction(self._animator.current)
@@ -206,52 +206,62 @@ class _ArcGauge(ThemedWidget):
     def _paint_center(self, painter: QPainter, rect: QRectF, color: QColor) -> None:
         center = rect.center()
         current = self._animator.current
-        # Boxes are generous and overlap slightly; the fitting step keeps every
-        # run inside its box, so a longer value or a translated label can never
-        # spill over the arc the way the old magic-number rects allowed.
-        left = rect.left() - 4
-        width = rect.width() + 8
+        thickness = max(9.0, rect.width() * 0.085)
+        inner_r = max(24.0, rect.width() / 2.0 - thickness - 6.0)
+        inner_w = inner_r * 1.65
+        inner_left = center.x() - inner_w / 2.0
+        outer_left = rect.left() - 6.0
+        outer_w = rect.width() + 12.0
 
+        # Non-overlapping vertical bands inside the arc:
+        # 1) Big value centered in the upper-middle inner circle.
         value_font = QFont(self.font())
-        value_font.setPointSizeF(TYPE["display"] + 2)
+        value_font.setPointSizeF(TYPE["display"])
         value_font.setWeight(QFont.Weight.DemiBold)
-        painter.setPen(QColor(self.theme.palette.text))
+        painter.setPen(qcolor(self.theme.palette.text))
         painter.setFont(value_font)
         text = self._format_value(current)
-        value_rect = QRectF(left, center.y() - rect.height() * 0.26, width, rect.height() * 0.36)
+        val_top = center.y() - inner_r * 0.56
+        val_h = inner_r * 0.72
+        value_rect = QRectF(inner_left, val_top, inner_w, val_h)
         draw_fitted_text(painter, text, value_rect, Qt.AlignmentFlag.AlignCenter)
 
+        # 2) Unit cleanly below the value, never colliding with it.
         unit_font = QFont(self.font())
-        unit_font.setPointSizeF(TYPE["small"])
-        painter.setPen(QColor(self.theme.palette.text_muted))
+        unit_font.setPointSizeF(TYPE["small"] - 1)
+        painter.setPen(qcolor(self.theme.palette.text_muted))
         painter.setFont(unit_font)
-        unit_rect = QRectF(left, center.y() + rect.height() * 0.03, width, 18)
+        unit_top = val_top + val_h + 2.0
+        unit_h = max(14.0, inner_r * 0.28)
+        unit_rect = QRectF(inner_left, unit_top, inner_w, unit_h)
         draw_fitted_text(painter, self._unit, unit_rect, Qt.AlignmentFlag.AlignCenter)
 
+        # 3) State label sits cleanly in the open bottom gap of the 270° arc.
         if self._state_text:
             state_font = QFont(self.font())
-            state_font.setPointSizeF(TYPE["caption"])
+            state_font.setPointSizeF(TYPE["caption"] - 1)
             state_font.setWeight(QFont.Weight.DemiBold)
             painter.setPen(color)
             painter.setFont(state_font)
-            state_rect = QRectF(left, center.y() + rect.height() * 0.135, width, 18)
+            state_top = max(unit_top + unit_h + 2.0, rect.bottom() - 18.0)
+            state_rect = QRectF(outer_left, state_top, outer_w, 16.0)
             draw_fitted_text(painter, self._state_text, state_rect, Qt.AlignmentFlag.AlignCenter)
 
         if self._sublabel:
             sub_font = QFont(self.font())
-            sub_font.setPointSizeF(TYPE["caption"])
-            painter.setPen(QColor(self.theme.palette.text_faint))
+            sub_font.setPointSizeF(TYPE["caption"] - 1)
+            painter.setPen(qcolor(self.theme.palette.text_faint))
             painter.setFont(sub_font)
-            sub_rect = QRectF(left, rect.bottom() + 2, width, self.BAND)
+            sub_rect = QRectF(outer_left, rect.bottom() + 4.0, outer_w, self.BAND - 2.0)
             draw_fitted_text(painter, self._sublabel, sub_rect, Qt.AlignmentFlag.AlignCenter)
 
         if self._label:
             label_font = QFont(self.font())
             label_font.setPointSizeF(TYPE["caption"])
             label_font.setWeight(QFont.Weight.DemiBold)
-            painter.setPen(QColor(self.theme.palette.text_muted))
+            painter.setPen(qcolor(self.theme.palette.text_muted))
             painter.setFont(label_font)
-            label_rect = QRectF(left, rect.top() - self.BAND, width, self.BAND)
+            label_rect = QRectF(outer_left, rect.top() - self.BAND, outer_w, self.BAND - 2.0)
             draw_fitted_text(painter, self._label.upper(), label_rect, Qt.AlignmentFlag.AlignCenter)
 
     def _fraction(self, value: float) -> float:

@@ -1,10 +1,18 @@
-## SmartCooling Controller 2.2.0
+## SmartCooling Controller 2.3.0
 
 A Windows desktop app for a DIY ESP32 laptop-cooling pad: live temperature and
 fan-RPM telemetry, automatic fan curves, a wiring schematic, Connection Doctor
 and diagnostics. Built with PySide6/Qt, pyqtgraph, psutil and websockets.
 
-**What is new in 2.2.0** (combined V2.1 production-readiness + V2.2 performance,
+**What is new in 2.3.0** — major visual, palette, icon & startup polish:
+
+- **Fixed overlapping & broken UI painters.** Fixed CSS `rgba(...)` colour parsing so gauge tracks, fan rings and chart grids render softly instead of solid black; fixed the `Theme.color()` hex pass-through so thermal gauge arcs show their real thermal colour; fixed the System Diagram brush leak that filled nodes solid green; eliminated overlaps in `TemperatureGauge`, `FanVisualizer` hub, `MetricCard` titles, `NavigationRail` footer badges, and `TopBar` titles.
+- **Refined Light & Dark palettes + full theme switch.** Upgraded both themes with cohesive slate/sky-blue contrast and fixed theme switching so all cached pages rebuild cleanly.
+- **Opaque Compact Mode.** Compact view now paints a crisp, rounded, opaque card with translated connection status instead of showing transparent wallpaper.
+- **Windows Application Icon.** Added a multi-resolution `smartcooling.ico` embedded in `SmartCoolingController.exe`, the Inno Setup installer, Start menu / desktop shortcuts, and window/tray icons.
+- **Faster navigation & startup.** Removed synchronous `config.json` writes on every page switch and deferred initial health probing so the first paint completes immediately.
+
+**Also included from 2.1–2.2** (combined V2.1 production-readiness + V2.2 performance,
 responsiveness, GUI correctness & Connection Doctor):
 
 - **Connection Doctor (EN/FA).** Deterministic 5-stage ESP32 self-diagnosis
@@ -32,14 +40,14 @@ responsiveness, GUI correctness & Connection Doctor):
 
 **One-click installer — recommended**
 
-1. Download **`SmartCoolingController-2.2.0-setup.exe`** below.
+1. Download **`SmartCoolingController-2.3.0-setup.exe`** below.
 2. Double-click it. It installs for the current user only, so no administrator
    password is needed.
 3. Launch **Smart Cooling Controller** from the Start menu.
 
 **Portable build — nothing installed**
 
-1. Download **`SmartCoolingController-2.2.0-windows-x86_64.zip`** below.
+1. Download **`SmartCoolingController-2.3.0-windows-x86_64.zip`** below.
 2. Unzip anywhere and run `SmartCoolingController.exe`.
 
 No Python installation is required for either option.
@@ -48,14 +56,14 @@ No Python installation is required for either option.
 
 **نصب یک‌کلیکی (پیشنهادی)**
 
-1. فایل **`SmartCoolingController-2.2.0-setup.exe`** را از بخش Assets همین صفحه دانلود کنید.
+1. فایل **`SmartCoolingController-2.3.0-setup.exe`** را از بخش Assets همین صفحه دانلود کنید.
 2. روی آن دوبار کلیک کنید؛ برنامه فقط برای کاربر جاری نصب می‌شود و به رمز
    مدیر (Administrator) نیازی نیست.
 3. از منوی Start برنامه **Smart Cooling Controller** را اجرا کنید.
 
 **نسخهٔ همراه (بدون نصب)**
 
-1. فایل **`SmartCoolingController-2.2.0-windows-x86_64.zip`** را دانلود کنید.
+1. فایل **`SmartCoolingController-2.3.0-windows-x86_64.zip`** را دانلود کنید.
 2. هر جایی که خواستید باز کنید و فایل `SmartCoolingController.exe` را اجرا کنید.
 
 در هیچ‌کدام از این دو روش نیازی به نصب پایتون نیست.
@@ -63,7 +71,7 @@ No Python installation is required for either option.
 ### Verify your download (optional)
 
 ```powershell
-Get-FileHash .\SmartCoolingController-2.2.0-setup.exe -Algorithm SHA256
+Get-FileHash .\SmartCoolingController-2.3.0-setup.exe -Algorithm SHA256
 ```
 
 Compare the result with `checksums.sha256` on this release.
@@ -72,9 +80,9 @@ Compare the result with `checksums.sha256` on this release.
 
 | Asset | Description |
 | --- | --- |
-| `SmartCoolingController-2.2.0-setup.exe` | Per-user installer (Inno Setup). |
-| `SmartCoolingController-2.2.0-windows-x86_64.zip` | Portable frozen build. |
-| `SmartCoolingController-2.2.0-source.zip` | Full source tree. |
+| `SmartCoolingController-2.3.0-setup.exe` | Per-user installer (Inno Setup). |
+| `SmartCoolingController-2.3.0-windows-x86_64.zip` | Portable frozen build. |
+| `SmartCoolingController-2.3.0-source.zip` | Full source tree. |
 | `checksums.sha256` | SHA-256 of every asset (including `setup.exe`). |
 | `installer-manifest.json` | Build provenance. |
 

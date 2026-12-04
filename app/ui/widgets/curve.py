@@ -22,7 +22,7 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from app.ui.design import TYPE, Theme
 from app.ui.i18n import Translator
-from app.ui.widgets.base import ThemedWidget
+from app.ui.widgets.base import ThemedWidget, qcolor
 
 MIN_TEMP = 20.0
 MAX_TEMP = 100.0
@@ -213,7 +213,7 @@ class FanCurveEditor(ThemedWidget):
         rect = self._plot_rect()
 
         # Grid and axis labels.
-        grid_pen = QPen(QColor(self.theme.palette.border), 1)
+        grid_pen = QPen(qcolor(self.theme.palette.border), 1)
         painter.setPen(grid_pen)
         for duty in range(0, 101, 25):
             y = rect.bottom() - duty / 100.0 * rect.height()
