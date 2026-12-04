@@ -12,39 +12,50 @@ the ``danger`` button variant, which is the UI equivalent of a raised guard
 
 from __future__ import annotations
 
+import threading
 import time
+from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QHBoxLayout,
     QPushButton,
-    QVBoxLayout,
-    QWidget,
 )
 
 from app.core.enums import ExportFormat
 from app.models.telemetry import TelemetrySnapshot
 from app.ui.design import SPACE
-from app.ui.pages.base import Page
+from app.ui.pages.base import ScrollPage
 from app.ui.widgets.atoms import KeyValueRow, SectionHeader, StatusBadge
 from app.ui.widgets.forms import FormCard
 
 
-class DataPage(Page):
+@dataclass(slots=True)
+class _DataStats:
+    size: int
+    rows: int
+    sessions: int
+    healthy: bool
+    backups: list[Any]
+
+
+class DataPage(ScrollPage):
     key = "data"
     title_key = "data.title"
     subtitle_key = "data.subtitle"
     icon_name = "storage"
     wants_snapshots = False
 
-    def _build_content(self, content: QWidget) -> None:
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(SPACE["xl"], SPACE["lg"], SPACE["xl"], SPACE["xl"])
-        layout.setSpacing(SPACE["lg"])
+    _stats_loaded = Signal(int, object)
+    _op_finished = Signal(str, bool, str)
+
+    def build_body(self) -> None:
+        layout = self.body
 
         layout.addWidget(SectionHeader(self.tr_.t("data.title"), self.tr_.t("data.subtitle")))
 
@@ -119,27 +130,79 @@ class DataPage(Page):
         self.status = StatusBadge(self.theme, self.tr_, self.tr_.t("common.none"), tone="text_faint")
         layout.addWidget(self.status, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addStretch(1)
+        self._disposed = False
+        self._reload_gen = 0
+        self._busy = False
+        self._stats_loaded.connect(self._on_stats_loaded)
+        self._op_finished.connect(self._on_op_finished)
 
     def on_shown(self) -> None:
-        self.reload()
+        self.reload_async()
 
-    def reload(self) -> None:
-        paths = self.services.paths
-        self.path_row.set_value(str(paths.database))
+    def teardown(self) -> None:
+        self._disposed = True
+        super().teardown()
+
+    def _collect_stats(self) -> _DataStats | None:
         persistence = self.services.persistence
         if persistence is None:
+            return None
+        return _DataStats(
+            size=persistence.database.size_bytes(),
+            rows=persistence.snapshots.count(),
+            sessions=len(persistence.sessions.list_recent(1000)),
+            healthy=persistence.integrity_check(),
+            backups=list(persistence.backups.list()[:25]),
+        )
+
+    def _apply_stats(self, stats: _DataStats | None) -> None:
+        self.path_row.set_value(str(self.services.paths.database))
+        if stats is None:
             self.size_row.set_value("—")
             self.rows_row.set_value("—")
             self.sessions_row.set_value("—")
             self.integrity_row.set_value(self.services.persistence_error or "—")
+            self.backup_combo.clear()
             return
-        size = persistence.database.size_bytes()
-        self.size_row.set_value(_human_bytes(size))
-        self.rows_row.set_value(self.tr_.number(persistence.snapshots.count()))
-        self.sessions_row.set_value(self.tr_.number(len(persistence.sessions.list_recent(1000))))
-        healthy = persistence.integrity_check()
-        self.integrity_row.set_value(self.tr_.t("health.healthy") if healthy else self.tr_.t("health.error"))
-        self._reload_backups()
+        self.size_row.set_value(_human_bytes(stats.size))
+        self.rows_row.set_value(self.tr_.number(stats.rows))
+        self.sessions_row.set_value(self.tr_.number(stats.sessions))
+        self.integrity_row.set_value(
+            self.tr_.t("health.healthy") if stats.healthy else self.tr_.t("health.error")
+        )
+        self.backup_combo.clear()
+        for info in stats.backups:
+            stamp = datetime.fromtimestamp(info.created_at).strftime("%Y-%m-%d %H:%M")
+            self.backup_combo.addItem(
+                f"{stamp} · {_human_bytes(info.size_bytes)} · {info.kind}", str(info.path)
+            )
+
+    def reload(self) -> None:
+        """Synchronous stats reload for direct callers and tests."""
+        self._reload_gen += 1
+        self._apply_stats(self._collect_stats())
+
+    def reload_async(self) -> None:
+        """Load database statistics and backup list off the GUI thread."""
+        self.path_row.set_value(str(self.services.paths.database))
+        self._reload_gen += 1
+        gen = self._reload_gen
+
+        def _worker() -> None:
+            try:
+                stats = self._collect_stats()
+            except Exception:  # noqa: BLE001
+                stats = None
+            if not self._disposed:
+                self._stats_loaded.emit(gen, stats)
+
+        threading.Thread(target=_worker, name="DataPageStats", daemon=True).start()
+
+    def _on_stats_loaded(self, gen: int, stats: object) -> None:
+        if self._disposed or gen != self._reload_gen:
+            return
+        if stats is None or isinstance(stats, _DataStats):
+            self._apply_stats(stats)
 
     def _reload_backups(self) -> None:
         persistence = self.services.persistence
@@ -152,23 +215,65 @@ class DataPage(Page):
 
     # -- actions -----------------------------------------------------------
 
+    def _set_busy(self, busy: bool) -> None:
+        self._busy = busy
+        for btn in (self.backup_button, self.optimize_button, self.export_button):
+            btn.setEnabled(not busy)
+
+    def _run_bg_op(self, name: str, fn) -> None:
+        if self._busy:
+            return
+        self._set_busy(True)
+        self.status.set_status(self.tr_.t("common.loading"), self.theme.color("warning"))
+
+        def _worker() -> None:
+            try:
+                detail = fn()
+            except Exception as exc:  # noqa: BLE001
+                if not self._disposed:
+                    self._op_finished.emit(name, False, str(exc))
+                return
+            if not self._disposed:
+                self._op_finished.emit(name, True, str(detail))
+
+        threading.Thread(target=_worker, name=f"DataOp-{name}", daemon=True).start()
+
+    def _on_op_finished(self, name: str, ok: bool, detail: str) -> None:
+        if self._disposed:
+            return
+        self._set_busy(False)
+        if not ok:
+            self.status.set_status(self.tr_.t("common.error"), self.theme.color("danger"))
+            self.message.emit(detail, "danger")
+            return
+        if name == "backup":
+            self.reload_async()
+            self.status.set_status(self.tr_.t("data.backup_done"), self.theme.color("success"))
+            self.message.emit(f"{self.tr_.t('data.backup_done')}: {detail}", "success")
+        elif name == "optimize":
+            self.reload_async()
+            self.status.set_status(self.tr_.t("data.optimized"), self.theme.color("success"))
+            self.message.emit(self.tr_.t("data.optimized"), "success")
+        elif name == "export":
+            self.status.set_status(self.tr_.t("common.done"), self.theme.color("success"))
+            self.message.emit(f"{self.tr_.t('common.export')}: {detail}", "success")
+
     def _backup(self) -> None:
         persistence = self.services.persistence
         if persistence is None:
             return
-        info = persistence.backups.create(kind="manual")
-        self._reload_backups()
-        self.status.set_status(self.tr_.t("data.backup_done"), self.theme.color("success"))
-        self.message.emit(f"{self.tr_.t('data.backup_done')}: {info.name}", "success")
+        self._run_bg_op("backup", lambda: persistence.backups.create(kind="manual").name)
 
     def _optimize(self) -> None:
         persistence = self.services.persistence
         if persistence is None:
             return
-        persistence.database.maintain()
-        self.reload()
-        self.status.set_status(self.tr_.t("data.optimized"), self.theme.color("success"))
-        self.message.emit(self.tr_.t("data.optimized"), "success")
+
+        def _do() -> str:
+            persistence.database.maintain()
+            return ""
+
+        self._run_bg_op("optimize", _do)
 
     def _restore(self) -> None:
         persistence = self.services.persistence
@@ -216,9 +321,12 @@ class DataPage(Page):
             return
         fmt = ExportFormat.JSON if path.lower().endswith(".json") else ExportFormat.CSV
         since = time.time() - 24 * 3600
-        result = self.services.export.export_range(since=since, fmt=fmt, name=path)
-        self.status.set_status(self.tr_.t("common.done"), self.theme.color("success"))
-        self.message.emit(f"{fmt_label}: {getattr(result, 'path', path)}", "success")
+
+        def _do_export() -> str:
+            result = self.services.export.export_range(since=since, fmt=fmt, name=path)
+            return str(getattr(result, "path", path))
+
+        self._run_bg_op("export", _do_export)
 
     def _open(self, path) -> None:
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))

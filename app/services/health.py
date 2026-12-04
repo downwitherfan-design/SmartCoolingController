@@ -20,7 +20,7 @@ from app import APP_VERSION, BUILD_ID, PROTOCOL_VERSION
 from app.core.clock import to_iso, utc_now
 from app.core.enums import HealthStatus
 from app.core.events import EventBus
-from app.core.logging_setup import get_logger
+from app.core.logging_setup import get_logger, redact_text
 from app.models.alerts import HealthReport
 
 _log = get_logger(__name__)
@@ -76,11 +76,12 @@ class HealthService:
 class DiagnosticsService:
     """Collects and redacts diagnostic information for support."""
 
-    def __init__(self, *, paths, persistence, registry, connection=None) -> None:
+    def __init__(self, *, paths, persistence, registry, connection=None, doctor=None) -> None:
         self._paths = paths
         self._persistence = persistence
         self._registry = registry
         self._connection = connection
+        self._doctor = doctor
 
     def environment(self) -> dict[str, Any]:
         return {
@@ -138,11 +139,22 @@ class DiagnosticsService:
                 bundle["connection"] = self._connection.diagnostics_snapshot()
             except Exception as exc:  # noqa: BLE001
                 bundle["connection"] = {"error": str(exc)}
+        if self._doctor is not None and self._doctor.last_report is not None:
+            try:
+                bundle["connection_doctor"] = self._doctor.last_report.to_dict()
+            except Exception as exc:  # noqa: BLE001
+                bundle["connection_doctor"] = {"error": str(exc)}
         return redact(bundle)
 
 
 def redact(value: Any) -> Any:
-    """Recursively redact values whose key looks like a secret."""
+    """Recursively redact secrets by key name *and* by value shape.
+
+    Key-based redaction catches ``{"password": "..."}``; value-based redaction
+    (via the shared :func:`redact_text` rules) catches a credential sitting
+    inside an ordinary string, such as a URL with embedded userinfo in an error
+    message.  Support bundles are shared publicly, so both are needed.
+    """
     if isinstance(value, dict):
         redacted: dict[str, Any] = {}
         for key, item in value.items():
@@ -155,6 +167,8 @@ def redact(value: Any) -> Any:
         return [redact(item) for item in value]
     if isinstance(value, Path):
         return str(value)
+    if isinstance(value, str):
+        return redact_text(value)
     return value
 
 
