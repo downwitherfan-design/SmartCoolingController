@@ -502,3 +502,9 @@ def test_inno_setup_has_no_duplicate_setup_directives() -> None:
                 duplicates.append(f"{key} (lines {seen[key]} and {lineno})")
             seen[key] = lineno
     assert duplicates == [], f"duplicate [Setup] directives: {duplicates}"
+
+
+def test_spec_collects_lazy_loaded_pages() -> None:
+    """Pages are lazy-imported via importlib, so the spec must collect them."""
+    text = (ROOT / "installer" / "smartcooling.spec").read_text(encoding="utf-8")
+    assert 'collect_submodules("app.ui.pages")' in text

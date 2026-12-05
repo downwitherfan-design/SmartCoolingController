@@ -26,7 +26,7 @@ ROOT = SPEC_DIR.parent
 # The build script exports these before invoking PyInstaller; the defaults keep
 # a manual ``pyinstaller installer/smartcooling.spec`` run working.
 BUILD_ID = os.environ.get("SMARTCOOLING_BUILD_ID", "dev")
-APP_VERSION = os.environ.get("SMARTCOOLING_APP_VERSION", "2.4.0")
+APP_VERSION = os.environ.get("SMARTCOOLING_APP_VERSION", "2.4.1")
 
 # --- hidden imports --------------------------------------------------------
 # These packages resolve parts of themselves at runtime (plugins, backends or
@@ -53,6 +53,10 @@ hiddenimports = [
     "PySide6.QtOpenGLWidgets",
 ]
 hiddenimports += collect_submodules("websockets")
+# Pages are imported lazily via importlib.import_module() in app/ui/shell.py,
+# so PyInstaller static analysis cannot discover them without hiddenimports.
+hiddenimports += collect_submodules("app.ui.pages")
+hiddenimports += collect_submodules("app.ui.widgets")
 
 # numpy 2.x splits its compiled core into ``numpy._core`` and its public
 # submodules import each other lazily, so PyInstaller 6.11's bundled numpy hook
