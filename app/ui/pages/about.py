@@ -8,8 +8,8 @@ limits and the desktop application never bypasses it (spec §187).
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from app.models.telemetry import TelemetrySnapshot
 from app.ui.design import SPACE
@@ -23,6 +23,8 @@ class AboutPage(ScrollPage):
     subtitle_key = "about.subtitle"
     icon_name = "about"
     wants_snapshots = False
+
+    _update_checked = Signal(object)
 
     def build_body(self) -> None:
         layout = self.body
@@ -97,6 +99,20 @@ class AboutPage(ScrollPage):
         for name, license_name in _LICENSES:
             licenses_layout.addWidget(KeyValueRow(name, license_name, mono=False))
         layout.addWidget(licenses)
+        update_row = QHBoxLayout()
+        update_row.setSpacing(SPACE["md"])
+        self.update_button = QPushButton(self.tr_.t("about.check_updates"))
+        self.update_button.setProperty("variant", "primary")
+        self.update_button.clicked.connect(self._check_updates)
+        update_row.addWidget(self.update_button)
+        self.update_status = QLabel("")
+        self.update_status.setProperty("role", "caption")
+        self.update_status.setOpenExternalLinks(True)
+        self.update_status.setWordWrap(True)
+        update_row.addWidget(self.update_status, 1)
+        layout.addLayout(update_row)
+        self._about_disposed = False
+        self._update_checked.connect(self._on_update_checked)
         layout.addStretch(1)
 
     def on_shown(self) -> None:
@@ -128,12 +144,41 @@ class AboutPage(ScrollPage):
     def refresh(self, snapshot: TelemetrySnapshot) -> None:
         return
 
+    def _check_updates(self) -> None:
+        self.update_button.setEnabled(False)
+        self.update_status.setText(self.tr_.t("about.checking_updates"))
+        self.services.updates.check_async(
+            lambda info: None if self._about_disposed else self._update_checked.emit(info)
+        )
+
+    def _on_update_checked(self, info: object) -> None:
+        if self._about_disposed:
+            return
+        self.update_button.setEnabled(True)
+        err = getattr(info, "error", "")
+        if err:
+            self.update_status.setText(f"{self.tr_.t('about.update_failed')}: {err[:80]}")
+            return
+        if getattr(info, "available", False):
+            ver = getattr(info, "latest_version", "")
+            url = getattr(info, "release_url", "")
+            self.update_status.setText(
+                f'{self.tr_.t("about.update_available")}: <a href="{url}">v{ver}</a>'
+            )
+        else:
+            self.update_status.setText(self.tr_.t("about.up_to_date"))
+
+    def teardown(self) -> None:
+        self._about_disposed = True
+        super().teardown()
+
     def retranslate(self) -> None:
         if not self._built:
             return
         self.name_label.setText(self.tr_.t("app.name"))
         self.description.setText(self.tr_.t("about.description"))
         self.safety_body.setText(self.tr_.t("about.safety_text"))
+        self.update_button.setText(self.tr_.t("about.check_updates"))
 
 
 _LICENSES = [

@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -69,6 +70,8 @@ class CoolingSettings(_Model):
     auto_profile_switching: bool = False
     use_max_of_cpu_gpu: bool = True
 
+    auto_app_profiles: bool = False
+    app_profile_rules: dict[str, str] = Field(default_factory=dict)
 
 class FanSettings(_Model):
     min_pwm: int = 0
@@ -260,9 +263,18 @@ class ConfigStore:
                 raise ValueError("configuration root must be an object")
             self._config = AppConfig.model_validate(raw)
         except (OSError, ValueError, json.JSONDecodeError):
-            # Keep a copy of the broken file for support, then start clean.
+            # Keep a copy of the broken file for support, then recover from .bak if valid.
             with contextlib.suppress(OSError):
                 self._path.replace(self._path.with_suffix(".json.corrupt"))
+            backup = self._path.with_suffix(".json.bak")
+            if backup.exists():
+                try:
+                    raw_bak: Any = json.loads(backup.read_text(encoding="utf-8"))
+                    if isinstance(raw_bak, dict):
+                        self._config = AppConfig.model_validate(raw_bak)
+                        return self._config
+                except (OSError, ValueError, json.JSONDecodeError):
+                    pass
             self._config = AppConfig()
         return self._config
 
@@ -277,6 +289,9 @@ class ConfigStore:
                 json.dump(payload, handle, indent=2, ensure_ascii=False)
                 handle.flush()
                 os.fsync(handle.fileno())
+            if self._path.exists():
+                with contextlib.suppress(OSError):
+                    shutil.copy2(self._path, self._path.with_suffix(".json.bak"))
             os.replace(tmp_name, self._path)
         finally:
             if os.path.exists(tmp_name):

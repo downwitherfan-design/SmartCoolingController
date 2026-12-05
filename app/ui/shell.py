@@ -18,6 +18,9 @@ stay small and testable:
 from __future__ import annotations
 
 import contextlib
+import importlib
+from collections.abc import Iterator, Mapping
+from functools import partial
 from typing import TYPE_CHECKING, ClassVar
 
 from PySide6.QtCore import QEvent, Qt, QTimer
@@ -51,20 +54,7 @@ from app.ui.animation import AnimationManager
 from app.ui.design import Theme, build_theme
 from app.ui.i18n import Translator
 from app.ui.icons import make_icon
-from app.ui.pages.about import AboutPage
-from app.ui.pages.alerts import AlertsPage
 from app.ui.pages.base import Page
-from app.ui.pages.dashboard import DashboardPage
-from app.ui.pages.data import DataPage
-from app.ui.pages.diagnostics import DiagnosticsPage
-from app.ui.pages.diagram import DiagramPage
-from app.ui.pages.esp32 import Esp32Page
-from app.ui.pages.fan import FanPage
-from app.ui.pages.history import HistoryPage
-from app.ui.pages.sensors import SensorsPage
-from app.ui.pages.sessions import SessionsPage
-from app.ui.pages.settings import SettingsPage
-from app.ui.pages.telemetry import TelemetryPage
 from app.ui.styles import build_stylesheet
 from app.ui.widgets.atoms import Card, EmptyState
 from app.ui.widgets.chrome import NavigationRail, StatusBar, TopBar
@@ -74,21 +64,49 @@ from app.ui.widgets.palette import Command, CommandPalette
 if TYPE_CHECKING:  # pragma: no cover
     from app.services import ApplicationServices
 
-PAGE_CLASSES: dict[str, type[Page]] = {
-    "dashboard": DashboardPage,
-    "telemetry": TelemetryPage,
-    "diagram": DiagramPage,
-    "fan": FanPage,
-    "sessions": SessionsPage,
-    "history": HistoryPage,
-    "sensors": SensorsPage,
-    "alerts": AlertsPage,
-    "esp32": Esp32Page,
-    "diagnostics": DiagnosticsPage,
-    "settings": SettingsPage,
-    "data": DataPage,
-    "about": AboutPage,
+_PAGE_SPECS: dict[str, tuple[str, str, str, str]] = {
+    "dashboard": ("app.ui.pages.dashboard", "DashboardPage", "dash.title", "dashboard"),
+    "telemetry": ("app.ui.pages.telemetry", "TelemetryPage", "telemetry.title", "telemetry"),
+    "diagram": ("app.ui.pages.diagram", "DiagramPage", "diagram.title", "diagram"),
+    "fan": ("app.ui.pages.fan", "FanPage", "fan.title", "fan"),
+    "sessions": ("app.ui.pages.sessions", "SessionsPage", "sessions.title", "sessions"),
+    "history": ("app.ui.pages.history", "HistoryPage", "history.title", "history"),
+    "sensors": ("app.ui.pages.sensors", "SensorsPage", "sensors.title", "sensors"),
+    "alerts": ("app.ui.pages.alerts", "AlertsPage", "alerts.title", "alerts"),
+    "esp32": ("app.ui.pages.esp32", "Esp32Page", "esp32.title", "esp32"),
+    "diagnostics": ("app.ui.pages.diagnostics", "DiagnosticsPage", "diagnostics.title", "diagnostics"),
+    "settings": ("app.ui.pages.settings", "SettingsPage", "settings.title", "settings"),
+    "data": ("app.ui.pages.data", "DataPage", "data.title", "storage"),
+    "about": ("app.ui.pages.about", "AboutPage", "about.title", "about"),
 }
+
+
+class _LazyPageRegistry(Mapping[str, type[Page]]):
+    """Loads page modules on first access so startup skips unused pages."""
+
+    def __init__(self) -> None:
+        self._loaded: dict[str, type[Page]] = {}
+
+    def __getitem__(self, key: str) -> type[Page]:
+        cls = self._loaded.get(key)
+        if cls is None:
+            mod_name, cls_name, _, _ = _PAGE_SPECS[key]
+            module = importlib.import_module(mod_name)
+            cls = getattr(module, cls_name)
+            self._loaded[key] = cls
+        return cls
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(_PAGE_SPECS)
+
+    def __len__(self) -> int:
+        return len(_PAGE_SPECS)
+
+    def __contains__(self, key: object) -> bool:
+        return key in _PAGE_SPECS
+
+
+PAGE_CLASSES: Mapping[str, type[Page]] = _LazyPageRegistry()
 
 #: How often subsystem health is recomputed while the app is running.  Slow
 #: enough to be invisible in CPU, fast enough that a failing fan or database is
@@ -224,12 +242,31 @@ class MainWindow(QMainWindow):
         self.compact.expand_requested.connect(self.exit_compact)
         self.compact.pause_toggled.connect(self.set_paused)
         self.compact.exit_requested.connect(self._request_quit)
+        self.compact.profile_cycle_requested.connect(self._cycle_profile)
+        self.compact.turbo_toggled.connect(self._toggle_turbo_boost)
+        self._turbo_timer = QTimer(self)
+        self._turbo_timer.setSingleShot(True)
+        self._turbo_timer.setInterval(10 * 60 * 1000)
+        self._turbo_timer.timeout.connect(lambda: self._toggle_turbo_boost(False))
+        self._pre_turbo_profile: str | None = None
         self.compact.moved.connect(self._on_compact_moved)
 
     def _build_tray(self) -> None:
         self.tray = QSystemTrayIcon(self._app_icon(), self)
         self.tray.setToolTip(APP_NAME)
         menu = QMenu()
+        profiles_menu = menu.addMenu(self.translator.t("compact.profile"))
+        for pkey, plabel in (
+            ("silent", "Silent"),
+            ("balanced", "Balanced"),
+            ("performance", "Performance"),
+            ("turbo", "Turbo"),
+        ):
+            profiles_menu.addAction(plabel, partial(self._activate_profile, pkey))
+        self._tray_turbo_action = menu.addAction(self.translator.t("compact.turbo"))
+        self._tray_turbo_action.setCheckable(True)
+        self._tray_turbo_action.toggled.connect(self._toggle_turbo_boost)
+        menu.addSeparator()
         self._tray_actions: dict[str, QAction] = {}
         handlers = {
             "open": self._restore_from_tray,
@@ -268,14 +305,14 @@ class MainWindow(QMainWindow):
 
     def _refresh_palette(self) -> None:
         commands: list[Command] = []
-        for key, page_class in PAGE_CLASSES.items():
+        for key, (_mod, _cls, title_key, icon_name) in _PAGE_SPECS.items():
             commands.append(
                 Command(
                     id=f"page:{key}",
-                    label=self.translator.t(page_class.title_key),
+                    label=self.translator.t(title_key),
                     category=self.translator.t("palette.pages"),
-                    icon=page_class.icon_name,
-                    keywords=(key, page_class.icon_name),
+                    icon=icon_name,
+                    keywords=(key, icon_name),
                 )
             )
         for action, label_key in (
@@ -378,6 +415,11 @@ class MainWindow(QMainWindow):
             page.on_snapshot(snapshot)
         if self.compact.isVisible():
             self.compact.update_snapshot(snapshot)
+        if self.tray.isVisible():
+            cpu_s = f"{snapshot.cpu.temperature:.0f}°C" if snapshot.cpu.temperature is not None else "—"
+            gpu_s = f"{snapshot.gpu.temperature:.0f}°C" if snapshot.gpu.temperature is not None else "—"
+            rpm_s = f"{snapshot.fan.rpm:.0f} RPM" if (snapshot.fan.available and snapshot.fan.rpm is not None) else "—"
+            self.tray.setToolTip(f"{APP_NAME} · CPU {cpu_s} · GPU {gpu_s} · {rpm_s}")
 
     def _on_alert(self, event: Event) -> None:
         self.topbar.set_alert_count(len(self.services.alerts.active))
@@ -482,10 +524,13 @@ class MainWindow(QMainWindow):
             page.message.connect(self._show_message)
             page.navigate.connect(self.show_page)
             page.set_theme(self.theme)
-            if isinstance(page, SettingsPage):
-                page.theme_changed.connect(self._on_theme_changed)
-                page.language_changed.connect(self._on_language_changed)
-                page.performance_changed.connect(self._on_performance_changed)
+            if key == "settings":
+                if hasattr(page, "theme_changed"):
+                    page.theme_changed.connect(self._on_theme_changed)
+                if hasattr(page, "language_changed"):
+                    page.language_changed.connect(self._on_language_changed)
+                if hasattr(page, "performance_changed"):
+                    page.performance_changed.connect(self._on_performance_changed)
             return page
         except Exception as exc:  # noqa: BLE001 - a broken page must not kill the window
             return self._create_error_page(key, exc)
@@ -604,6 +649,40 @@ class MainWindow(QMainWindow):
         )
 
     # -- compact mode ------------------------------------------------------
+
+    def _activate_profile(self, key: str) -> None:
+        if self.services.activate_profile(key):
+            active = self.services.profiles.active
+            name = active.name if active is not None else key
+            self.compact.set_profile(name)
+            self._show_message(f"{self.translator.t('tray.profile')}: {name}", "info")
+
+    def _cycle_profile(self) -> None:
+        name = self.services.cycle_profile()
+        self.compact.set_profile(name)
+
+    def _toggle_turbo_boost(self, enabled: bool) -> None:
+        if enabled:
+            if not self._turbo_timer.isActive():
+                self._pre_turbo_profile = self.services.profiles.active_key
+            self.services.activate_profile("turbo")
+            self.services.cooling.set_manual_pwm(100.0)
+            self._turbo_timer.start()
+        else:
+            self._turbo_timer.stop()
+            from app.core.enums import ControllerMode
+
+            self.services.cooling.set_mode(ControllerMode.AUTO)
+            if self._pre_turbo_profile:
+                self.services.activate_profile(self._pre_turbo_profile)
+                self._pre_turbo_profile = None
+        self.compact.set_turbo_active(enabled)
+        active = self.services.profiles.active
+        self.compact.set_profile(active.name if active is not None else "")
+        if hasattr(self, "_tray_turbo_action"):
+            self._tray_turbo_action.blockSignals(True)
+            self._tray_turbo_action.setChecked(enabled)
+            self._tray_turbo_action.blockSignals(False)
 
     def toggle_compact(self) -> None:
         if self.compact.isVisible():
@@ -814,6 +893,27 @@ class MainWindow(QMainWindow):
         ):
             QTimer.singleShot(0, self.hide)
 
+    def hideEvent(self, event) -> None:
+        self._set_idle_animations(paused=True)
+        super().hideEvent(event)
+
+    def _set_idle_animations(self, *, paused: bool) -> None:
+        """Pause purely decorative timers when the main window is hidden/minimized."""
+        diag_page = self._pages.get("diagram")
+        if diag_page is not None and hasattr(diag_page, "schematic"):
+            if paused:
+                diag_page.schematic.stop_animation()
+            elif self._current_key == "diagram":
+                diag_page.schematic.start_animation()
+        dash_page = self._pages.get("dashboard")
+        if dash_page is not None and hasattr(dash_page, "fan_visual"):
+            timer = getattr(dash_page.fan_visual, "_timer", None)
+            if timer is not None:
+                if paused:
+                    timer.stop()
+                elif getattr(dash_page.fan_visual, "_rpm", 0):
+                    timer.start()
+
     def closeEvent(self, event: QCloseEvent) -> None:
         general = self.services.config.general
         if general.close_to_tray and self.tray.isVisible() and not self._shutting_down:
@@ -829,6 +929,7 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        self._set_idle_animations(paused=False)
         # Sleep/resume and first paint both land here; force one refresh so
         # charts never show a frozen pre-suspend frame (spec §60, §127).
         snapshot = self.services.telemetry.last_snapshot

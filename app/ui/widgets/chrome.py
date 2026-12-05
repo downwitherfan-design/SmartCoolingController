@@ -125,9 +125,7 @@ class NavigationRail(ThemedWidget):
             theme, translator, translator.t("conn.disconnected"), tone="text_faint"
         )
         footer_layout.addWidget(self.connection_badge)
-        self.health_badge = StatusBadge(
-            theme, translator, translator.t("health.unknown"), tone="text_faint"
-        )
+        self.health_badge = StatusBadge(theme, translator, "", tone="text_faint")
         footer_layout.addWidget(self.health_badge)
         layout.addWidget(self.footer)
 

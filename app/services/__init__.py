@@ -43,12 +43,15 @@ from app.network.connection import TOPIC_STATE, ConnectionManager
 from app.persistence import Persistence
 from app.protocol.discovery import UdpDiscovery
 from app.services.alerts import AlertService, default_rules
+from app.services.app_profiles import AppProfileWatcher
 from app.services.connection_doctor import ConnectionDoctor
 from app.services.cooling_control import CoolingController
 from app.services.export import ExportService
+from app.services.fan_calibration import FanCalibrator
 from app.services.health import DiagnosticsService, HealthService
 from app.services.profiles import ProfileService
 from app.services.sessions import SessionRecorder
+from app.services.update_checker import UpdateChecker
 from app.simulation import SimulationBackend, SimulationKnobs
 from app.telemetry.engine import TelemetryEngine
 
@@ -100,6 +103,7 @@ class ApplicationServices:
             stale_after_s=self.config.telemetry.stale_after_s,
         )
         self.connection.set_telemetry_supplier(self._telemetry_supplier)
+        self.connection.set_rediscover(lambda: self.discover_devices(timeout_s=0.8))
 
         self.profiles = ProfileService(self._require_persistence().profiles, self.bus)
         self.alerts = AlertService(
@@ -130,6 +134,20 @@ class ApplicationServices:
         self.cooling = CoolingController(self.bus)
         self.cooling.set_apply_command(self.connection.send_command)
         self.health = HealthService(self.bus)
+        self.updates = UpdateChecker()
+        self.app_profiles = AppProfileWatcher(
+            get_active_profile=lambda: self.profiles.active_key,
+            set_active_profile=self.activate_profile,
+        )
+        self.app_profiles.configure(
+            enabled=self.config.cooling.auto_app_profiles,
+            rules=self.config.cooling.app_profile_rules,
+        )
+        self.calibration = FanCalibrator(
+            set_manual_pwm=self.cooling.set_manual_pwm,
+            set_mode=self.cooling.set_mode,
+            read_rpm=self._read_fan_rpm,
+        )
         self.doctor = ConnectionDoctor(
             connection=self.connection,
             discovery=UdpDiscovery(port=self.config.esp32.discovery_port),
@@ -240,6 +258,8 @@ class ApplicationServices:
         self.telemetry.start()
 
         self.connection.start()
+        if self.config.cooling.auto_app_profiles:
+            self.app_profiles.start()
         if self.config.general.auto_connect_esp32 and not simulate:
             self._try_auto_connect()
 
@@ -381,6 +401,7 @@ class ApplicationServices:
         steps: tuple[tuple[str, Callable[[], None]], ...] = (
             ("sessions", self._stop_sessions),
             ("telemetry", self.telemetry.stop),
+            ("app_profiles", self.app_profiles.stop),
             ("connection", self.connection.stop),
             ("discovery", self._join_discovery),
             ("window-state", self._save_window_state),
@@ -553,7 +574,37 @@ class ApplicationServices:
         self.telemetry.analyser.set_sensor_stale_after_s(
             self.config.telemetry.stale_after_s
         )
+        self.app_profiles.configure(
+            enabled=self.config.cooling.auto_app_profiles,
+            rules=self.config.cooling.app_profile_rules,
+        )
+        if self._started and self.config.cooling.auto_app_profiles:
+            self.app_profiles.start()
         return self.config
+
+    def _read_fan_rpm(self) -> float | None:
+        if self.connection.status.fan_rpm is not None:
+            return float(self.connection.status.fan_rpm)
+        snap = self.telemetry.last_snapshot
+        if snap is not None and snap.fan.available and snap.fan.rpm is not None:
+            return float(snap.fan.rpm)
+        return None
+
+    def activate_profile(self, key: str) -> bool:
+        try:
+            profile = self.profiles.set_active(key)
+        except Exception:  # noqa: BLE001
+            return False
+        self.cooling.set_profile(profile)
+        return True
+
+    def cycle_profile(self) -> str:
+        order = ["silent", "balanced", "performance", "turbo"]
+        current = self.profiles.active_key
+        next_key = order[(order.index(current) + 1) % len(order)] if current in order else order[0]
+        self.activate_profile(next_key)
+        active = self.profiles.active
+        return active.name if active is not None else next_key
 
 
 __all__ = ["ApplicationServices", "PERSIST_QUEUE_SIZE", "TOPIC_DISCOVERY"]

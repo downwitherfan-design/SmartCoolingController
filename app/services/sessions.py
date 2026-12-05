@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import statistics
 import uuid
+from dataclasses import dataclass
 
 from app.core.clock import utc_now
 from app.core.enums import DataProvenance, SessionState
@@ -200,4 +201,38 @@ def _max(current: float | None, value: float) -> float:
     return value if current is None else max(current, value)
 
 
-__all__ = ["SessionRecorder", "TOPIC_SESSIONS", "SAMPLE_INTERVAL_S"]
+
+
+@dataclass(slots=True)
+class SessionDelta:
+    """Signed deltas (right - left) between two recorded cooling sessions."""
+
+    delta_cpu_avg_c: float | None
+    delta_cpu_max_c: float | None
+    delta_gpu_avg_c: float | None
+    delta_gpu_max_c: float | None
+    delta_fan_rpm: float | None
+    delta_time_above_s: float
+
+
+def _opt_delta(left: float | None, right: float | None) -> float | None:
+    if left is None or right is None:
+        return None
+    return round(float(right) - float(left), 2)
+
+
+def compare_sessions(left: CoolingSession, right: CoolingSession) -> SessionDelta:
+    """Compute signed metric deltas from ``left`` (baseline) to ``right``."""
+    return SessionDelta(
+        delta_cpu_avg_c=_opt_delta(left.avg_cpu_c, right.avg_cpu_c),
+        delta_cpu_max_c=_opt_delta(left.max_cpu_c, right.max_cpu_c),
+        delta_gpu_avg_c=_opt_delta(left.avg_gpu_c, right.avg_gpu_c),
+        delta_gpu_max_c=_opt_delta(left.max_gpu_c, right.max_gpu_c),
+        delta_fan_rpm=_opt_delta(left.avg_rpm, right.avg_rpm),
+        delta_time_above_s=round(
+            float(right.time_above_threshold_s) - float(left.time_above_threshold_s), 2
+        ),
+    )
+
+
+__all__ = ["SessionDelta", "SessionRecorder", "compare_sessions", "TOPIC_SESSIONS", "SAMPLE_INTERVAL_S"]

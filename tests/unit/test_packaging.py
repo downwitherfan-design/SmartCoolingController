@@ -481,3 +481,24 @@ def test_windows_installer_workflow_verifies_the_installer_checksum() -> None:
     assert "Get-FileHash" in text
 
 
+
+
+def test_inno_setup_has_no_duplicate_setup_directives() -> None:
+    """ISCC aborts if any [Setup] directive is declared twice."""
+    text = (ROOT / "installer" / "smartcooling.iss").read_text(encoding="utf-8")
+    in_setup = False
+    seen: dict[str, int] = {}
+    duplicates: list[str] = []
+    for lineno, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith(";"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            in_setup = line.lower() == "[setup]"
+            continue
+        if in_setup and "=" in line:
+            key = line.split("=", 1)[0].strip().lower()
+            if key in seen:
+                duplicates.append(f"{key} (lines {seen[key]} and {lineno})")
+            seen[key] = lineno
+    assert duplicates == [], f"duplicate [Setup] directives: {duplicates}"

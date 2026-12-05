@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -98,6 +99,8 @@ class HardwareRegistry:
         # from another; every mutation and the read snapshot go through this
         # lock so a backend list can never be mutated mid-iteration.
         self._lock = threading.RLock()
+        self._cb_failures: dict[str, int] = {}
+        self._cb_open_until: dict[str, float] = {}
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -193,11 +196,22 @@ class HardwareRegistry:
             backends = list(self._backends)
             simulation = self._simulation
         merged: dict[str, SensorReading] = {}
+        now_cb = time.monotonic()
         for backend in backends:
+            bkey = backend.kind.value
+            if self._cb_open_until.get(bkey, 0.0) > now_cb:
+                continue
             try:
                 readings = backend.read()
+                self._cb_failures[bkey] = 0
             except Exception as exc:
-                _log.warning("backend %s read failed: %s", backend.kind.value, exc)
+                fails = self._cb_failures.get(bkey, 0) + 1
+                self._cb_failures[bkey] = fails
+                if fails >= 3:
+                    self._cb_open_until[bkey] = time.monotonic() + 30.0
+                    _log.warning("backend %s circuit breaker opened for 30s after %d failures: %s", bkey, fails, exc)
+                else:
+                    _log.warning("backend %s read failed: %s", bkey, exc)
                 continue
             for reading in readings:
                 merged.setdefault(reading.sensor_id, reading)

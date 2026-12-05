@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import socket
 import struct
+import sys
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
@@ -36,6 +38,34 @@ except ImportError:  # pragma: no cover - legacy websockets layout
 #: TCP frames are prefixed with a 4-byte big-endian length.
 _FRAME_HEADER = struct.Struct(">I")
 _MAX_FRAME = 1 << 20
+
+
+
+def _tune_socket(sock: socket.socket | None) -> None:
+    """Apply low-latency, dead-peer-detecting TCP options for ESP32 Wi-Fi links.
+
+    * ``TCP_NODELAY`` disables Nagle's algorithm so small JSON control/heartbeat
+      frames are never delayed by 200 ms.
+    * ``SO_KEEPALIVE`` with short idle/interval timers surfaces half-open
+      sockets quickly when an ESP32 browns out or drops off Wi-Fi.
+    """
+    if sock is None:
+        return
+    with contextlib.suppress(OSError, AttributeError):
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    with contextlib.suppress(OSError, AttributeError):
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    if sys.platform.startswith("linux"):
+        with contextlib.suppress(OSError, AttributeError):
+            if hasattr(socket, "TCP_KEEPIDLE"):
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 10)
+            if hasattr(socket, "TCP_KEEPINTVL"):
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 3)
+            if hasattr(socket, "TCP_KEEPCNT"):
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3)
+    elif sys.platform == "win32" and hasattr(socket, "SIO_KEEPALIVE_VALS"):
+        with contextlib.suppress(OSError, AttributeError):
+            sock.ioctl(socket.SIO_KEEPALIVE_VALS, (1, 10_000, 3_000))
 
 
 class Transport(ABC):
@@ -84,8 +114,19 @@ class WebSocketTransport(Transport):
         url = f"ws://{host}:{port}/"
         try:
             self._connection = await asyncio.wait_for(
-                _ws_connect(url, open_timeout=timeout, max_size=_MAX_FRAME), timeout=timeout
+                _ws_connect(
+                    url,
+                    open_timeout=timeout,
+                    close_timeout=2.0,
+                    ping_interval=15.0,
+                    ping_timeout=10.0,
+                    max_size=_MAX_FRAME,
+                ),
+                timeout=timeout,
             )
+            transport = getattr(self._connection, "transport", None)
+            if transport is not None and hasattr(transport, "get_extra_info"):
+                _tune_socket(transport.get_extra_info("socket"))
         except Exception as exc:
             self._connection = None
             raise NetworkError(f"websocket connect to {url} failed: {exc}") from exc
@@ -140,6 +181,8 @@ class TcpTransport(Transport):
             self._reader, self._writer = await asyncio.wait_for(
                 asyncio.open_connection(host, port), timeout=timeout
             )
+            if self._writer is not None:
+                _tune_socket(self._writer.get_extra_info("socket"))
         except Exception as exc:
             self._reader = self._writer = None
             raise NetworkError(f"tcp connect to {host}:{port} failed: {exc}") from exc

@@ -467,6 +467,10 @@ def render_pixmap(
     return pixmap
 
 
+_ICON_CACHE: dict[tuple[str, str, int, float], QIcon] = {}
+_ICON_CACHE_LIMIT = 512
+
+
 def make_icon(
     name: str,
     color: QColor | str,
@@ -474,8 +478,17 @@ def make_icon(
     *,
     stroke_width: float = 1.7,
 ) -> QIcon:
-    """Build a QIcon from a vector drawer."""
-    return QIcon(render_pixmap(name, color, size, stroke_width=stroke_width))
+    """Build (or reuse from cache) a QIcon from a vector drawer."""
+    color_key = color.name(QColor.NameFormat.HexArgb) if isinstance(color, QColor) else str(color)
+    cache_key = (name, color_key, int(size), round(float(stroke_width), 2))
+    cached = _ICON_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    icon = QIcon(render_pixmap(name, color, size, stroke_width=stroke_width))
+    if len(_ICON_CACHE) >= _ICON_CACHE_LIMIT:
+        _ICON_CACHE.clear()
+    _ICON_CACHE[cache_key] = icon
+    return icon
 
 
 __all__ = ["AVAILABLE_ICONS", "make_icon", "paint_icon", "render_pixmap"]

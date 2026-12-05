@@ -112,18 +112,23 @@ class TelemetryPage(ScrollPage):
         ) else metric.state.value
         source = metric.source_hardware or metric.source_backend or "—"
         values = (value_text, metric.unit or "", state_text, source)
+        prev = self._last_metrics.get(metric.key.value)
+        if prev == (value_text, metric.state.value, source):
+            return
         for offset, text in enumerate(values, start=1):
             item = self.table.item(row, offset)
             if item is None:
                 item = QTableWidgetItem()
                 self.table.setItem(row, offset, item)
-            item.setText(text)
+            if item.text() != text:
+                item.setText(text)
         tone = self.theme.metric_color(metric.state)
-        for column in range(len(self.COLUMNS)):
-            item = self.table.item(row, column)
-            if item is not None:
-                item.setForeground(qcolor(tone if column in (1, 3) else self.theme.palette.text))
-        self._last_metrics[metric.key.value] = (metric.value, metric.state.value)
+        if prev is None or prev[1] != metric.state.value:
+            for column in range(len(self.COLUMNS)):
+                item = self.table.item(row, column)
+                if item is not None:
+                    item.setForeground(qcolor(tone if column in (1, 3) else self.theme.palette.text))
+        self._last_metrics[metric.key.value] = (value_text, metric.state.value, source)
 
     def _apply_filter(self) -> None:
         query = self.search.text().strip().lower()

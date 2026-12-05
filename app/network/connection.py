@@ -254,6 +254,7 @@ class ConnectionManager:
         self._sequence = 0
         self._telemetry_supplier: Callable[[], dict[str, object]] | None = None
         self._mock: MockEsp32 | None = None
+        self._rediscover: Callable[[], list[DiscoveredDevice]] | None = None
         self._peer_sequence: int | None = None
         self._received = 0
         self._lost = 0
@@ -278,6 +279,10 @@ class ConnectionManager:
 
     def set_telemetry_supplier(self, supplier: Callable[[], dict[str, object]] | None) -> None:
         self._telemetry_supplier = supplier
+
+    def set_rediscover(self, fn: Callable[[], list[DiscoveredDevice]] | None) -> None:
+        """Register a bounded UDP discovery callback for DHCP IP-change recovery."""
+        self._rediscover = fn
 
     def set_use_websocket(self, use_websocket: bool) -> None:
         self._use_websocket = use_websocket
@@ -622,6 +627,28 @@ class ConnectionManager:
 
             if healthy:
                 self._backoff_attempt = 0
+            if (
+                self._diag.consecutive_failures >= 3
+                and not target.is_mock
+                and self._rediscover is not None
+            ):
+                try:
+                    found = await asyncio.to_thread(self._rediscover)
+                    for candidate in found:
+                        if candidate.device_id == target.device_id and (
+                            candidate.host != target.host or candidate.port != target.port
+                        ):
+                            _log.info(
+                                "ESP32 %s moved to %s:%d; updating target",
+                                target.device_id,
+                                candidate.host,
+                                candidate.port,
+                            )
+                            with self._lock:
+                                self._desired = candidate
+                            break
+                except Exception:
+                    _log.debug("rediscovery fallback failed", exc_info=True)
             delay = self._next_backoff_delay()
             self._backoff_attempt += 1
             with self._lock:
@@ -777,7 +804,17 @@ class ConnectionManager:
         self, transport: Transport, disconnect: asyncio.Event, epoch: int
     ) -> None:
         degrade_after = self._heartbeat_timeout_s
+        last_wall = time.time()
+        last_mono = time.monotonic()
         while not self._stop.is_set():
+            now_wall = time.time()
+            now_mono = time.monotonic()
+            wall_jump = abs((now_wall - last_wall) - (now_mono - last_mono))
+            last_wall, last_mono = now_wall, now_mono
+            if wall_jump > 15.0:
+                _log.info("system clock jump (%.1fs) detected; reconnecting ESP32 cleanly", wall_jump)
+                self._pending_heartbeats.clear()
+                raise _SessionAbort("system woke from sleep; reconnecting", category="sleep_resume")
             sequence = self._next_seq()
             sent = time.monotonic()
             self._pending_heartbeats.append((sequence, sent))

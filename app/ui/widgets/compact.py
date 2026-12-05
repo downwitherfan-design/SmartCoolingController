@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QRectF, Qt, Signal
 from PySide6.QtGui import QMouseEvent, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from app.core.enums import ConnectionState, MetricState
 from app.models.telemetry import TelemetrySnapshot
@@ -34,6 +34,8 @@ class CompactView(ThemedWidget):
     pause_toggled = Signal(bool)
     exit_requested = Signal()
     moved = Signal(int, int)
+    profile_cycle_requested = Signal()
+    turbo_toggled = Signal(bool)
 
     def __init__(self, theme, translator: Translator, *, parent: QWidget | None = None) -> None:
         super().__init__(theme, translator, parent)
@@ -44,7 +46,7 @@ class CompactView(ThemedWidget):
             | Qt.WindowType.WindowStaysOnTopHint
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setFixedSize(368, 126)
+        self.setFixedSize(388, 160)
         self._drag_origin: QPoint | None = None
         self._locked = False
         self._paused = False
@@ -71,9 +73,31 @@ class CompactView(ThemedWidget):
         self.fan = self._cell(values, "FAN")
         layout.addLayout(values)
 
+        footer = QHBoxLayout()
+        footer.setSpacing(SPACE["xs"])
         self.profile = QLabel()
         self.profile.setProperty("role", "caption")
-        layout.addWidget(self.profile)
+        footer.addWidget(self.profile, 1)
+
+        self.profile_btn = QPushButton()
+        self.profile_btn.setProperty("variant", "quiet")
+        self.profile_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.profile_btn.clicked.connect(self.profile_cycle_requested.emit)
+        footer.addWidget(self.profile_btn)
+
+        self.turbo_btn = QPushButton()
+        self.turbo_btn.setProperty("variant", "quiet")
+        self.turbo_btn.setCheckable(True)
+        self.turbo_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.turbo_btn.toggled.connect(self._on_turbo_toggled)
+        footer.addWidget(self.turbo_btn)
+
+        self.expand_btn = QPushButton()
+        self.expand_btn.setProperty("variant", "quiet")
+        self.expand_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.expand_btn.clicked.connect(self.expand_requested.emit)
+        footer.addWidget(self.expand_btn)
+        layout.addLayout(footer)
 
         self.retranslate()
 
@@ -105,6 +129,20 @@ class CompactView(ThemedWidget):
         self.setWindowFlags(flags)
         if was_visible:
             self.show()
+
+    def _on_turbo_toggled(self, checked: bool) -> None:
+        self.turbo_btn.setText(
+            self.tr_.t("compact.turbo_active") if checked else self.tr_.t("compact.turbo")
+        )
+        self.turbo_toggled.emit(checked)
+
+    def set_turbo_active(self, active: bool) -> None:
+        self.turbo_btn.blockSignals(True)
+        self.turbo_btn.setChecked(active)
+        self.turbo_btn.setText(
+            self.tr_.t("compact.turbo_active") if active else self.tr_.t("compact.turbo")
+        )
+        self.turbo_btn.blockSignals(False)
 
     def set_profile(self, name: str) -> None:
         self.profile.setText(f"{self.tr_.t('tray.profile')}: {name or '—'}")
@@ -189,6 +227,11 @@ class CompactView(ThemedWidget):
     def retranslate(self) -> None:
         self.set_paused(self._paused)
         self.profile.setText(f"{self.tr_.t('tray.profile')}: —")
+        self.profile_btn.setText(self.tr_.t("compact.profile"))
+        self.turbo_btn.setText(
+            self.tr_.t("compact.turbo_active") if self.turbo_btn.isChecked() else self.tr_.t("compact.turbo")
+        )
+        self.expand_btn.setText(self.tr_.t("compact.expand"))
 
 
 def _temperature(value: float | None, state: MetricState, translator: Translator) -> str:

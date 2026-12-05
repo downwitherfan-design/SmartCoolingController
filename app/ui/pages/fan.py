@@ -14,7 +14,9 @@ copies them to a custom profile.
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+import threading
+
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -46,6 +48,8 @@ class FanPage(ScrollPage):
     title_key = "fan.title"
     subtitle_key = "fan.subtitle"
     icon_name = "fan"
+
+    _calibration_done = Signal(object)
 
     def build_body(self) -> None:
         self._build_control_row()
@@ -169,6 +173,22 @@ class FanPage(ScrollPage):
         layout.addWidget(self.response_badge, 0, Qt.AlignmentFlag.AlignLeft)
         self.body.addWidget(card)
 
+        cal_card = Card()
+        cal_layout = QHBoxLayout(cal_card)
+        cal_layout.setContentsMargins(SPACE["lg"], SPACE["md"], SPACE["lg"], SPACE["md"])
+        cal_layout.setSpacing(SPACE["md"])
+        self.calibrate_button = QPushButton(self.tr_.t("fan.calibrate"))
+        self.calibrate_button.setProperty("variant", "quiet")
+        self.calibrate_button.clicked.connect(self._run_calibration)
+        cal_layout.addWidget(self.calibrate_button)
+        self.calibrate_status = QLabel("—")
+        self.calibrate_status.setProperty("role", "mono")
+        self.calibrate_status.setWordWrap(True)
+        cal_layout.addWidget(self.calibrate_status, 1)
+        self.body.addWidget(cal_card)
+        self._cal_disposed = False
+        self._calibration_done.connect(self._on_calibration_done)
+
     # -- actions -----------------------------------------------------------
 
     def _set_mode(self, mode: ControllerMode) -> None:
@@ -257,6 +277,37 @@ class FanPage(ScrollPage):
             self.theme.response_color(fan.response),
         )
 
+
+    def _run_calibration(self) -> None:
+        if self.services.calibration.running:
+            return
+        self.calibrate_button.setEnabled(False)
+        self.calibrate_status.setText(self.tr_.t("fan.calibrating"))
+
+        def _worker() -> None:
+            result = self.services.calibration.run(settle_s=0.35)
+            if not self._cal_disposed:
+                self._calibration_done.emit(result)
+
+        threading.Thread(target=_worker, name="FanCalibration", daemon=True).start()
+
+    def _on_calibration_done(self, result: object) -> None:
+        if self._cal_disposed:
+            return
+        self.calibrate_button.setEnabled(True)
+        min_start = getattr(result, "min_start_pwm", None)
+        max_rpm = getattr(result, "max_rpm", None)
+        min_s = f"{min_start:.0f}%" if min_start is not None else "—"
+        rpm_s = f"{max_rpm:.0f} RPM" if max_rpm is not None else "—"
+        self.calibrate_status.setText(
+            f"{self.tr_.t('fan.min_start')}: {min_s}  ·  {self.tr_.t('fan.peak_rpm')}: {rpm_s}"
+        )
+
+    def teardown(self) -> None:
+        self._cal_disposed = True
+        self.services.calibration.cancel()
+        super().teardown()
+
     def retranslate(self) -> None:
         if not self._built:
             return
@@ -265,3 +316,4 @@ class FanPage(ScrollPage):
         self.manual_label.setText(self.tr_.t("fan.manual_pwm"))
         self.add_point_button.setText(self.tr_.t("fan.add_point"))
         self.remove_point_button.setText(self.tr_.t("fan.remove_point"))
+        self.calibrate_button.setText(self.tr_.t("fan.calibrate"))

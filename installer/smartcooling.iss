@@ -1,7 +1,7 @@
 ; SmartCooling Controller — Windows installer (Inno Setup 6) — spec §260, §261.
 ;
 ; Build with:
-;   ISCC.exe installer\smartcooling.iss /DAppVersion=2.3.0 /DBuildId=abc123
+;   ISCC.exe installer\smartcooling.iss /DAppVersion=2.4.0 /DBuildId=abc123
 ; or through scripts/installer/build_installer.py, which fills the defines.
 ;
 ; Design notes
@@ -15,7 +15,7 @@
 ;   removing user data is an explicit, separate choice on the uninstall page.
 
 #ifndef AppVersion
-  #define AppVersion "2.3.0"
+  #define AppVersion "2.4.0"
 #endif
 #ifndef BuildId
   #define BuildId "dev"
@@ -52,7 +52,6 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 SetupIconFile=smartcooling.ico
-UninstallDisplayIcon={app}\{#AppExeName}
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 LicenseFile=..\LICENSE.txt
